@@ -1,32 +1,44 @@
 import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
-  X,
-  Plus,
-  Minus,
-  Trash2,
-  BellRing,
   UtensilsCrossed,
   Receipt,
-  User,
-  Phone,
-  KeyRound,
   Sparkles,
-  AlertCircle,
   CreditCard,
   Smartphone,
   CheckCircle,
-  ArrowRight,
   Download,
   Send,
-  Mail,
-  Building,
 } from "lucide-react";
-import { CartItem, WaiterRequest } from "@/src/types/types";
+import type { CartItem } from "@/src/features/cart/types/cart.types";
+import type { WaiterRequest } from "@/src/types/types";
 import useOrders from "@/src/hooks/useOrders";
 import { useRestaurant } from "@/src/context/RestaurantContext";
 import { triggerCallWaiter } from "@/src/services/waiter_request.service";
 import { payBill as payBillForOrder } from "@/src/services/billing.service";
+import { CartItemRow } from "./CartItemRow";
+import { CartSummary } from "./CartSummary";
+import { CartDrawerHeader } from "./CartDrawerHeader";
+import { CartItemsList } from "./CartItemsList";
+import { WaiterSummonedScreen } from "@/src/features/waiter-request/components/WaiterSummonedScreen";
+import { CustomerDetailsForm } from "@/src/features/billing/components/CustomerDetailsForm";
+
+import { OtpVerificationForm } from "@/src/features/billing/components/OtpVerificationForm";
+import type { DiningSessionContext } from "@/src/services/customer/dining_session.service";
+
+import type { DiningSessionCredentials } from "@/src/services/customer/dining_session_auth.service";
+
+import { HostVerificationFlow } from "@/src/features/customer-session/components/HostVerificationFlow";
+import { ActiveGroupOrder } from "@/src/features/customer-orders/components/ActiveGroupOrder";
+import {
+  createGroupOrder,
+  contributeToGroupOrder,
+} from "@/src/features/cart/services/cart.service";
+
+import type {
+  CurrentGroupOrder,
+  GroupOrderParticipantState,
+} from "@/src/features/cart/services/cart.service";
 
 interface CartDrawerProps {
   isCartOpen: boolean;
@@ -38,6 +50,14 @@ interface CartDrawerProps {
   updateCartItemQuantity: (cartItemId: string, quantity: number) => void;
   clearCart: () => void;
   waiterRequest: WaiterRequest | null;
+  session: DiningSessionContext;
+  credentials: DiningSessionCredentials | null;
+  onCredentialsChange: (credentials: DiningSessionCredentials) => void;
+  currentGroupOrder: CurrentGroupOrder | null;
+  participantState: GroupOrderParticipantState | null;
+  groupOrderError: string | null;
+  refreshCurrentGroupOrder: () => Promise<void>;
+  canEditCart: boolean;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -49,6 +69,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   updateCartItemQuantity,
   clearCart,
   waiterRequest,
+  session,
+  credentials,
+  onCredentialsChange,
+  currentGroupOrder,
+  participantState,
+  groupOrderError,
+  refreshCurrentGroupOrder,
+  canEditCart,
 }) => {
   const { orders: allOrders, createOrder: submitDraftOrder } = useOrders();
   const { restaurantGstProfile } = useRestaurant();
@@ -57,7 +85,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   // Checkout Multi-step UI states inside drawer
   const [checkoutStep, setCheckoutStep] = useState<
-    "cart_view" | "details" | "otp" | "payment" | "invoice"
+    | "cart_view"
+    | "host_verification"
+    | "order_submitted"
+    | "details"
+    | "otp"
+    | "payment"
+    | "invoice"
   >("cart_view");
 
   // Forms inputs
@@ -74,6 +108,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [payMethod, setPayMethod] = useState<"upi" | "card" | "net">("upi");
   const [upiId, setUpiId] = useState("");
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+
+  const [drawerView, setDrawerView] = useState<"cart" | "group_order">("cart");
+
+  const [isSubmittingGroupOrder, setIsSubmittingGroupOrder] = useState(false);
+
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
 
   // Lock body scroll on mobile when cart drawer is open
   React.useEffect(() => {
@@ -596,15 +636,165 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const taxAndService = subtotal * 0.18;
   const grandTotal = subtotal + taxAndService;
 
-  const handleCallWaiterForOrder = () => {
-    if (cart.length === 0) return;
+  //   const handleCallWaiterForOrder = () => {
+  //     if (cart.length === 0) return;
 
-    // Call waiter with special order placement request label
-    // triggerCallWaiter('general', 'Order Verification Call');
+  //     // Call waiter with special order placement request label
+  //     // triggerCallWaiter('general', 'Order Verification Call');
 
-    // Submit the draft order physically to the system so it appears on waiter & kitchen screens
-    // submitDraftOrder(tableNumber);
-    setWaiterSummonedForOrder(true);
+  //     // Submit the draft order physically to the system so it appears on waiter & kitchen screens
+  //     // submitDraftOrder(tableNumber);
+  //     setWaiterSummonedForOrder(true);
+  //   };
+
+  const handleContribution = async () => {
+    if (
+      !credentials ||
+      !currentGroupOrder ||
+      !participantState?.can_contribute
+    ) {
+      setSubmissionError("This order is not accepting your contribution.");
+      return;
+    }
+
+    if (cart.length === 0 || isSubmittingGroupOrder) return;
+
+    setIsSubmittingGroupOrder(true);
+    setSubmissionError(null);
+
+    try {
+      const response = await contributeToGroupOrder(
+        currentGroupOrder.id,
+        cart,
+        {
+          restaurantId: credentials.restaurantId,
+          diningSessionId: credentials.diningSessionId,
+          accessToken: credentials.accessToken,
+        },
+      );
+
+      if (!response.success) {
+        throw new Error(response.message || "Unable to submit your items.");
+      }
+
+      // Clear only after Laravel confirms contribution success.
+      clearCart();
+
+      setDrawerView("group_order");
+      setCheckoutStep("order_submitted");
+
+      await refreshCurrentGroupOrder();
+    } catch (requestError) {
+      setSubmissionError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to submit your items. Your cart has been preserved.",
+      );
+    } finally {
+      setIsSubmittingGroupOrder(false);
+    }
+  };
+
+  const handleNextRound = async () => {
+    if (!credentials || !participantState?.can_start_next_round) {
+      setSubmissionError("A new ordering round is not available yet.");
+      return;
+    }
+
+    if (cart.length === 0 || isSubmittingGroupOrder) return;
+
+    setIsSubmittingGroupOrder(true);
+    setSubmissionError(null);
+
+    try {
+      /*
+       * For subsequent rounds Laravel accepts the existing
+       * host or guest dining-session credential.
+       *
+       * A first-order host reservation token is not required.
+       */
+      const response = await createGroupOrder(cart, {
+        restaurantId: credentials.restaurantId,
+        diningSessionId: credentials.diningSessionId,
+        accessToken: credentials.accessToken,
+      });
+
+      if (!response.success) {
+        throw new Error(response.message || "Unable to start a new round.");
+      }
+
+      clearCart();
+
+      setDrawerView("group_order");
+      setCheckoutStep("order_submitted");
+
+      await refreshCurrentGroupOrder();
+    } catch (requestError) {
+      setSubmissionError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to start the next round. Your cart has been preserved.",
+      );
+    } finally {
+      setIsSubmittingGroupOrder(false);
+    }
+  };
+
+  const handlePlaceOrder = () => {
+    if (cart.length === 0 || isSubmittingGroupOrder) return;
+
+    setSubmissionError(null);
+
+    /*
+     * No QR group order exists.
+     * Only the host can create the first order.
+     */
+    if (!currentGroupOrder) {
+      if (credentials?.role === "guest") {
+        setSubmissionError(
+          "Only the verified host can create the first group order.",
+        );
+        return;
+      }
+
+      setCheckoutStep("host_verification");
+      return;
+    }
+
+    /*
+     * Existing pending order:
+     * this participant can submit their contribution.
+     */
+    if (participantState?.can_contribute) {
+      void handleContribution();
+      return;
+    }
+
+    /*
+     * Previous round served or cancelled:
+     * host or guest can start another round.
+     */
+    if (participantState?.can_start_next_round && credentials) {
+      void handleNextRound();
+      return;
+    }
+
+    setSubmissionError(
+      participantState?.has_submitted
+        ? "You have already submitted for this round. You can order again when the next round becomes available."
+        : "This order is no longer accepting customer submissions.",
+    );
+  };
+
+  const handleOrderPlaced = () => {
+    // This callback is invoked only after the first-order API succeeds.
+    clearCart();
+
+    setSubmissionError(null);
+    setDrawerView("group_order");
+    setCheckoutStep("order_submitted");
+
+    void refreshCurrentGroupOrder();
   };
 
   const handleDismissConfirmation = () => {
@@ -694,6 +884,55 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setCheckoutStep("details");
   };
 
+  const canPlaceOrder =
+    cart.length > 0 &&
+    (credentials
+      ? participantState?.can_contribute === true ||
+        participantState?.can_start_next_round === true ||
+        (!session?.hasGroupOrder &&
+          !currentGroupOrder &&
+          credentials.role === "host")
+      : Boolean(session && !session.hasGroupOrder));
+
+  const renderActiveGroupOrder = () => {
+    if (!currentGroupOrder) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white">
+          <Receipt size={30} className="text-[#C83214] mb-3" />
+
+          <h3 className="text-sm font-display font-bold text-[#1F2226]">
+            Loading shared order
+          </h3>
+
+          <p className="text-xs text-[#6B7280] mt-2">
+            {groupOrderError ??
+              "Your order was submitted. Retrieving the latest order details."}
+          </p>
+
+          <button
+            type="button"
+            onClick={() => void refreshCurrentGroupOrder()}
+            className="btn-outline px-5 py-3 mt-5 text-xs"
+          >
+            Refresh order
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <ActiveGroupOrder
+        tableNumber={tableNumber}
+        order={currentGroupOrder}
+        onClose={() => {
+          setCheckoutStep("cart_view");
+          setDrawerView("cart");
+          setIsCartOpen(false);
+        }}
+      />
+    );
+  };
+
   return (
     <AnimatePresence>
       {isCartOpen && (
@@ -720,338 +959,102 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             className="relative w-full max-w-md bg-[#FFFDF8] h-full flex flex-col shadow-brilixis-lg z-55 border-l border-[#ECE7E1] text-[#2D2D2D]"
             id="cart-panel"
           >
-            {/* Drawer Header */}
-            <div
-              className="p-6 border-b border-[#ECE7E1] flex justify-between items-center bg-white"
-              id="cart-header"
-            >
-              <div>
-                <span className="text-[10px] font-mono tracking-widest text-[#E76F51] font-bold uppercase block">
-                  Table {tableNumber.toString().padStart(2, "0")} review
-                </span>
-                <h2 className="text-xl font-display font-black text-[#2D2D2D] tracking-tight mt-0.5">
-                  {checkoutStep === "cart_view" && "Your Dining Cart"}
-                  {checkoutStep === "details" && "Diners Verification"}
-                  {checkoutStep === "otp" && "SMS OTP Authenticator"}
-                  {checkoutStep === "payment" && "Razorpay Gateway"}
-                  {checkoutStep === "invoice" && "Dine Invoice Stamp"}
-                </h2>
+            <CartDrawerHeader
+              tableNumber={tableNumber}
+              title={
+                checkoutStep === "host_verification"
+                  ? "Verify Customer"
+                  : checkoutStep === "order_submitted"
+                    ? "Order Submitted"
+                    : checkoutStep === "cart_view"
+                      ? "Your Dining Cart"
+                      : checkoutStep === "details"
+                        ? "Diners Verification"
+                        : checkoutStep === "otp"
+                          ? "SMS OTP Authenticator"
+                          : checkoutStep === "payment"
+                            ? "Razorpay Gateway"
+                            : "Dine Invoice Stamp"
+              }
+              onClose={() => setIsCartOpen(false)}
+            />
+
+            {currentGroupOrder && checkoutStep === "cart_view" && (
+              <div className="grid grid-cols-2 gap-2 p-3 bg-white border-b border-[#ECE7E1]">
+                <button
+                  type="button"
+                  onClick={() => setDrawerView("cart")}
+                  className={`py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-wider ${
+                    drawerView === "cart"
+                      ? "bg-[#C83214] text-white"
+                      : "bg-[#FFFDF8] border border-[#ECE7E1] text-[#6B7280]"
+                  }`}
+                >
+                  My Cart ({cart.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDrawerView("group_order")}
+                  className={`py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-wider ${
+                    drawerView === "group_order"
+                      ? "bg-[#C83214] text-white"
+                      : "bg-[#FFFDF8] border border-[#ECE7E1] text-[#6B7280]"
+                  }`}
+                >
+                  Group Order
+                </button>
               </div>
-              <button
-                onClick={() => setIsCartOpen(false)}
-                className="btn-icon p-2.5 rounded-full"
-                id="close-cart-drawer"
-              >
-                <X size={16} />
-              </button>
-            </div>
+            )}
 
             {/* If Order Verification with Waiter is Active */}
             {waiterSummonedForOrder ? (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-white"
-                id="waiter-assigned-order-screen"
-              >
-                <div className="w-18 h-18 rounded-full bg-[#E76F51]/10 border border-[#E76F51]/20 flex items-center justify-center text-[#E76F51] mb-6 relative">
-                  <motion.div
-                    animate={{ scale: [1, 1.1, 1] }}
-                    transition={{ repeat: Infinity, duration: 3 }}
-                  >
-                    <BellRing size={32} className="animate-pulse" />
-                  </motion.div>
-                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-amber-500 rounded-full border-2 border-white animate-ping" />
-                </div>
-
-                <h3 className="text-2xl font-display font-bold text-[#2D2D2D] tracking-tight mb-2">
-                  Steward Summoned!
-                </h3>
-
-                <p className="text-xs text-[#6B7280] leading-relaxed max-w-xs mb-6">
-                  Our service partner is making their way to{" "}
-                  <span className="font-bold text-[#2D2D2D] underline decoration-[#E76F51]">
-                    Table {tableNumber.toString().padStart(2, "0")}
-                  </span>
-                  , holding your draft items summary for customizations and
-                  kitchen routing.
-                </p>
-
-                {/* Simulated Real-Time Status Ticker card */}
-                <div className="w-full bg-[#FFFDF8] border border-[#ECE7E1] rounded-2xl p-4 text-left space-y-2.5 mb-8 shadow-brilixis-sm">
-                  <div className="text-[9px] font-mono font-bold text-[#6B7280] uppercase tracking-wider">
-                    Tableside Pager Status
-                  </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-[#6B7280]">Assigned Steward</span>
-                    <span
-                      className="font-mono font-bold text-[#2D2D2D]"
-                      id="live-steward-name"
-                    >
-                      {waiterRequest?.waiterName || "Table Host (En-route)"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-[#6B7280]">Estimated Wait Time</span>
-                    <span
-                      className="font-mono font-bold text-[#E76F51]"
-                      id="live-steward-eta"
-                    >
-                      {waiterRequest?.etaString || "30 Seconds"}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={handleDismissConfirmation}
-                  className="btn-primary w-full py-4 uppercase text-xs tracking-wider"
-                  id="order-waiter-confirmed-ok"
-                >
-                  Return to Menu
-                </button>
-              </motion.div>
+              <WaiterSummonedScreen
+                tableNumber={tableNumber}
+                waiterRequest={waiterRequest}
+                onDismiss={handleDismissConfirmation}
+              />
+            ) : checkoutStep === "host_verification" ? (
+              <HostVerificationFlow
+                restaurantId={session.restaurantId}
+                diningSessionId={session.diningSessionId}
+                cartItems={cart}
+                credentials={credentials}
+                onCredentialsChange={onCredentialsChange}
+                onOrderPlaced={handleOrderPlaced}
+                onBack={() => setCheckoutStep("cart_view")}
+              />
+            ) : checkoutStep === "order_submitted" ? (
+              renderActiveGroupOrder()
             ) : checkoutStep === "details" ? (
               // STEP 6A: Diner Details form
-              <form
+              <CustomerDetailsForm
+                custName={custName}
+                setCustName={setCustName}
+                custPhone={custPhone}
+                setCustPhone={setCustPhone}
+                custEmail={custEmail}
+                setCustEmail={setCustEmail}
+                custGstin={custGstin}
+                setCustGstin={setCustGstin}
+                companyName={companyName}
+                setCompanyName={setCompanyName}
+                isBusiness={isBusiness}
+                setIsBusiness={setIsBusiness}
+                formError={formError}
                 onSubmit={handleSendOtp}
-                className="flex-1 flex flex-col justify-between p-6 bg-white overflow-y-auto no-scrollbar"
-                id="checkout-details-form"
-              >
-                <div className="space-y-4">
-                  <div>
-                    <h3 className="text-base font-display font-black text-[#2D2D2D] tracking-tight">
-                      Tableside Verification
-                    </h3>
-                    <p className="text-xs text-[#6B7280] leading-relaxed mt-1">
-                      Provide contact and billing information below to
-                      authenticate OTP security and generate your custom GST
-                      invoice.
-                    </p>
-                  </div>
-
-                  {formError && (
-                    <div className="p-3.5 bg-rose-50 border border-rose-150 text-rose-700 text-[11px] rounded-xl flex items-center gap-2">
-                      <AlertCircle size={13} className="flex-none" />
-                      <span>{formError}</span>
-                    </div>
-                  )}
-
-                  <div className="space-y-4">
-                    <div>
-                      <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                        Diner Name *
-                      </label>
-                      <div className="relative">
-                        <User
-                          size={13}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B7280]"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Your Name (e.g. Aditya Darji)"
-                          required
-                          value={custName}
-                          onChange={(e) => setCustName(e.target.value)}
-                          className="input-field pl-10 pr-4 py-3.5 text-xs font-display"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                        WhatsApp / Contact Number *
-                      </label>
-                      <div className="relative">
-                        <Phone
-                          size={13}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B7280]"
-                        />
-                        <input
-                          type="tel"
-                          placeholder="10-digit number (e.g. 9876543210)"
-                          required
-                          maxLength={10}
-                          value={custPhone}
-                          onChange={(e) =>
-                            setCustPhone(e.target.value.replace(/\D/g, ""))
-                          }
-                          className="input-field pl-10 pr-4 py-3.5 text-xs font-display"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                        Email Address *
-                      </label>
-                      <div className="relative">
-                        <Mail
-                          size={13}
-                          className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B7280]"
-                        />
-                        <input
-                          type="email"
-                          placeholder="yourname@domain.com"
-                          required
-                          value={custEmail}
-                          onChange={(e) => setCustEmail(e.target.value)}
-                          className="input-field pl-10 pr-4 py-3.5 text-xs font-display"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Business Billing Checkbox */}
-                    <div className="pt-2 border-t border-[#ECE7E1]">
-                      <label className="flex items-center gap-2.5 cursor-pointer py-1 select-none">
-                        <input
-                          type="checkbox"
-                          checked={isBusiness}
-                          onChange={(e) => setIsBusiness(e.target.checked)}
-                          className="rounded text-[#E76F51] focus:ring-[#E76F51] h-3.5 w-3.5 accent-[#E76F51]"
-                        />
-                        <span className="text-[10px] font-mono font-bold text-[#2D2D2D] uppercase tracking-wider">
-                          Claim Corporate GST (B2B Billing)
-                        </span>
-                      </label>
-                    </div>
-
-                    {isBusiness && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        className="space-y-4 pt-1"
-                      >
-                        <div>
-                          <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                            Company GSTIN *
-                          </label>
-                          <div className="relative">
-                            <Building
-                              size={13}
-                              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B7280]"
-                            />
-                            <input
-                              type="text"
-                              placeholder="15-character GSTIN (e.g. 27AAPCH1234F1Z5)"
-                              maxLength={15}
-                              required={isBusiness}
-                              value={custGstin}
-                              onChange={(e) =>
-                                setCustGstin(e.target.value.toUpperCase())
-                              }
-                              className="input-field pl-10 pr-4 py-3.5 text-xs font-mono"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                            Registered Company Name *
-                          </label>
-                          <div className="relative">
-                            <Building
-                              size={13}
-                              className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B7280]"
-                            />
-                            <input
-                              type="text"
-                              placeholder="e.g. Acme Hospitality Pvt Ltd"
-                              required={isBusiness}
-                              value={companyName}
-                              onChange={(e) => setCompanyName(e.target.value)}
-                              className="input-field pl-10 pr-4 py-3.5 text-xs font-display"
-                            />
-                          </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-6 border-t border-[#ECE7E1] bg-white mt-4">
-                  <button
-                    type="submit"
-                    className="btn-primary w-full py-4 uppercase text-xs tracking-wider flex justify-center items-center gap-2"
-                  >
-                    Authenticate with One-Time Pin <ArrowRight size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCheckoutStep("cart_view")}
-                    className="w-full text-center text-[10px] font-mono uppercase tracking-wider text-[#6B7280] hover:text-[#E76F51] mt-3.5 cursor-pointer"
-                  >
-                    Back to Summary
-                  </button>
-                </div>
-              </form>
+                onBack={() => setCheckoutStep("cart_view")}
+              />
             ) : checkoutStep === "otp" ? (
               // STEP 6B: OTP Code entry
-              <form
+              <OtpVerificationForm
+                custPhone={custPhone}
+                otpCode={otpCode}
+                setOtpCode={setOtpCode}
+                formError={formError}
                 onSubmit={handleVerifyOtp}
-                className="flex-1 flex flex-col justify-between p-6 bg-white"
-                id="checkout-otp-form"
-              >
-                <div className="space-y-4">
-                  <div>
-                    <h3 className="text-base font-display font-black text-[#2D2D2D] tracking-tight flex items-center gap-1.5">
-                      <KeyRound size={16} className="text-[#E76F51]" /> SMS
-                      Verification PIN
-                    </h3>
-                    <p className="text-xs text-[#6B7280] mt-1 leading-relaxed">
-                      A visual OTP was dispatched to your contact{" "}
-                      <span className="font-bold text-[#2D2D2D] font-mono">
-                        +91 {custPhone}
-                      </span>
-                      .
-                    </p>
-                  </div>
-
-                  <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 text-[10px] rounded-xl font-mono leading-relaxed">
-                    💡 <strong>TEST MODE PASSCODE:</strong> Enter any 4-digit
-                    code (e.g. <span className="underline font-bold">1234</span>
-                    ) to authenticate.
-                  </div>
-
-                  {formError && (
-                    <div className="p-3.5 bg-rose-50 border border-rose-100 text-rose-700 text-[11px] rounded-xl">
-                      {formError}
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="text-[9px] font-mono text-[#6B7280] uppercase font-bold tracking-wider block mb-1.5">
-                      4-Digit Code
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="••••"
-                      required
-                      maxLength={4}
-                      value={otpCode}
-                      onChange={(e) =>
-                        setOtpCode(e.target.value.replace(/\D/g, ""))
-                      }
-                      className="w-full text-center font-mono text-xl font-black tracking-[0.5em] bg-[#FFFDF8] border border-[#ECE7E1] rounded-xl py-3 placeholder-neutral-300 focus:outline-none focus:border-[#E76F51] text-[#2D2D2D]"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-6 border-t border-[#ECE7E1] bg-white">
-                  <button
-                    type="submit"
-                    className="w-full bg-[#2D2D2D] hover:bg-black text-white py-4 rounded-2xl font-display font-bold text-xs tracking-wider uppercase transition-colors cursor-pointer text-center shadow-brilixis-sm"
-                  >
-                    Confirm Verifier Pin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCheckoutStep("details")}
-                    className="w-full text-center text-[10px] font-mono uppercase tracking-wider text-[#6B7280] hover:text-[#E76F51] mt-3.5 cursor-pointer"
-                  >
-                    Back to Details
-                  </button>
-                </div>
-              </form>
+                onBack={() => setCheckoutStep("details")}
+              />
             ) : checkoutStep === "payment" ? (
               // STEP 7: Select payment option and verify
               <div
@@ -1422,195 +1425,46 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </button>
                 </div>
               </div>
-            ) : cart.length > 0 ? (
-              // SCROLLABLE CART LISTINGS (STANDARD UN-SUBMITTED CART ITEMS)
+            ) : checkoutStep === "cart_view" &&
+              currentGroupOrder &&
+              drawerView === "group_order" ? (
+              renderActiveGroupOrder()
+            ) : checkoutStep === "cart_view" && cart.length > 0 ? (
               <>
-                <div
-                  className="flex-1 overflow-y-auto px-6 py-4 space-y-4 no-scrollbar bg-white"
-                  id="items-scroll-view"
-                >
-                  <div className="bg-[#FFFDF8] rounded-2xl p-3 border border-[#ECE7E1] text-[11px] text-[#6B7280] leading-relaxed flex items-center gap-2 mb-2 shadow-brilixis-sm">
-                    <span className="font-bold text-[#E76F51] text-xs">ℹ</span>
-                    <span>
-                      Review items below. To request any edits or submit the
-                      order, tap the button at the bottom to notify your
-                      steward.
-                    </span>
-                  </div>
-
-                  {cart.map((item) => {
-                    const itemModifierTotal = item.modifiers.reduce(
-                      (sum, modifier) => sum + modifier.modifierPrice,
-                      0,
-                    );
-
-                    const itemSingleTotal =
-                      item.menuItem.price + itemModifierTotal;
-
-                    return (
-                      <motion.div
-                        layout
-                        key={item.id}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="p-4 rounded-2xl bg-white border border-[#ECE7E1] flex gap-4 pr-3.5 relative shadow-brilixis-sm"
-                      >
-                        {/* Food Thumbnail */}
-                        <div className="w-16 h-16 rounded-xl overflow-hidden flex-none bg-[#FFFDF8] border border-[#ECE7E1]">
-                          <img
-                            src={item.menuItem.imageUrl}
-                            alt={item.menuItem.name}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-
-                        {/* Details */}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between items-start gap-1 pb-1">
-                            {/* Veg dot & Name */}
-                            <div className="flex gap-2 items-center min-w-0">
-                              <span
-                                className={`w-2.5 h-2.5 rounded-full flex-none border-2 border-white shadow-xs ${item.menuItem.isVeg ? "bg-emerald-500" : "bg-[#E76F51]"}`}
-                              />
-                              <h4 className="text-xs font-display font-extrabold text-[#2D2D2D] truncate leading-tight">
-                                {item.menuItem.name}
-                              </h4>
-                            </div>
-
-                            {/* Delete Trigger */}
-                            <button
-                              onClick={() => removeFromCart(item.id)}
-                              className="p-1 rounded-md text-[#6B7280] hover:text-[#E76F51] hover:bg-[#E76F51]/5 transition-colors cursor-pointer ml-1"
-                              title="Delete Item"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-
-                          {/* Ingredient modifications */}
-                          {item.modifiers.length > 0 && (
-                            <div className="space-y-1 mt-2">
-                              {item.modifiers.map((modifier) => (
-                                <div
-                                  key={modifier.modifierId}
-                                  className="flex items-center justify-between gap-2 text-[9px] font-mono"
-                                >
-                                  <span
-                                    className={
-                                      modifier.modifierType === "include"
-                                        ? "text-emerald-800"
-                                        : "text-[#6B7280]"
-                                    }
-                                  >
-                                    {modifier.modifierType === "include"
-                                      ? "✓ Add"
-                                      : "✕ Remove"}{" "}
-                                    {modifier.modifierName}
-                                  </span>
-
-                                  <span className="text-[#6B7280]">
-                                    {modifier.modifierPrice === 0
-                                      ? "₹0.00"
-                                      : `₹${modifier.modifierPrice.toFixed(2)}`}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Additional Chef Instructions */}
-                          {item.customInstructions.trim() && (
-                            <div className="bg-[#FFFDF8] border border-[#ECE7E1] rounded-xl p-2 mt-2">
-                              <span className="text-[8px] font-mono font-bold text-[#6B7280]">
-                                NOTES FOR CHEF:
-                              </span>
-                              <p className="text-[9px] text-[#2D2D2D] leading-snug italic">
-                                "{item.customInstructions.trim()}"
-                              </p>
-                            </div>
-                          )}
-
-                          {/* Stepper controls */}
-                          <div className="flex justify-between items-center mt-3 pt-2.5 border-t border-[#ECE7E1]">
-                            <div className="flex items-center bg-white border border-[#ECE7E1] rounded-xl p-1">
-                              <button
-                                onClick={() =>
-                                  updateCartItemQuantity(
-                                    item.id,
-                                    item.quantity - 1,
-                                  )
-                                }
-                                className="p-1 text-[#6B7280] hover:text-[#E76F51] transition-colors cursor-pointer"
-                              >
-                                <Minus size={11} />
-                              </button>
-                              <span className="px-2 min-w-[1.5rem] text-center font-mono font-bold text-[#2D2D2D] text-xs">
-                                {item.quantity}
-                              </span>
-                              <button
-                                onClick={() =>
-                                  updateCartItemQuantity(
-                                    item.id,
-                                    item.quantity + 1,
-                                  )
-                                }
-                                className="p-1 text-[#6B7280] hover:text-[#E76F51] transition-colors cursor-pointer"
-                              >
-                                <Plus size={11} />
-                              </button>
-                            </div>
-
-                            {/* Subtotal Item Price */}
-                            <div className="font-mono text-xs text-[#2D2D2D] font-bold">
-                              ₹{itemSingleTotal * item.quantity}
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-
-                {/* BOTTOM FIXED Segment: Summon steward to approve and route draft order */}
-                <div
-                  className="p-6 bg-white border-t border-[#ECE7E1]"
-                  id="cart-billing-footer"
-                >
-                  <div className="space-y-2 mb-4">
-                    <div className="flex justify-between items-center text-xs text-[#6B7280]">
-                      <span>Dining Subtotal</span>
-                      <span className="font-mono text-[#2D2D2D]">
-                        ₹{subtotal}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-xs text-[#6B7280]">
-                      <span>GST & Hospitality Fee (18%)</span>
-                      <span className="font-mono text-[#2D2D2D]">
-                        ₹{Math.round(taxAndService)}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between items-center pt-2.5 border-t border-[#ECE7E1]">
-                      <span className="text-sm font-display font-extrabold text-[#2D2D2D]">
-                        Total Amount
-                      </span>
-                      <span className="text-lg font-mono font-black text-[#E76F51]">
-                        ₹{Math.round(grandTotal)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={handleCallWaiterForOrder}
-                    className="btn-primary w-full py-4 px-6 uppercase text-xs tracking-wider flex items-center justify-center gap-2"
-                    id="place-order-cta"
+                {submissionError && (
+                  <div
+                    role="alert"
+                    className="mx-5 mt-3 p-3 rounded-xl bg-rose-50 border border-rose-100 text-rose-700 text-[11px]"
                   >
-                    <BellRing size={14} className="animate-bounce" />
-                    Call Steward to Place Order
-                  </button>
-                </div>
+                    {submissionError}
+                  </div>
+                )}
+
+                {isSubmittingGroupOrder && (
+                  <div className="mx-5 mt-3 text-xs text-[#6B7280] flex items-center gap-2">
+                    <span className="w-3.5 h-3.5 border-2 border-[#C83214] border-t-transparent rounded-full animate-spin" />
+                    Submitting your items...
+                  </div>
+                )}
+
+                <CartItemsList
+                  cart={cart}
+                  canEditCart={canEditCart}
+                  onRemove={removeFromCart}
+                  onQuantityChange={updateCartItemQuantity}
+                />
+
+                <CartSummary
+                  subtotal={subtotal}
+                  taxAndService={taxAndService}
+                  grandTotal={grandTotal}
+                  canPlaceOrder={canPlaceOrder}
+                  isSubmitting={isSubmittingGroupOrder}
+                  onPlaceOrder={handlePlaceOrder}
+                />
               </>
+            ) : checkoutStep === "cart_view" && currentGroupOrder ? (
+              renderActiveGroupOrder()
             ) : activeOrder ? (
               // IF CART IS EMPTY BUT HAS AN ACTIVE BILL OR TRACKING ORDER
               <>

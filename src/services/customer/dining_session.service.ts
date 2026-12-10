@@ -8,6 +8,8 @@ export interface DiningSessionContext {
   tableName: string;
   restaurantId: string;
   restaurantName: string;
+  created: boolean;
+  hasGroupOrder: boolean;
 }
 
 /**
@@ -45,6 +47,7 @@ interface DiningSessionApiResponse {
   message?: string;
   data?: {
     created: boolean;
+    has_group_order?: boolean;
     session?: {
       id: number;
       restaurant_id: number;
@@ -148,5 +151,7 @@ export async function enterDiningSession(
 
     restaurantId: String(session.restaurant_id),
     restaurantName: restaurant_name,
+    created: response.data?.created ?? false,
+    hasGroupOrder: response.data?.has_group_order === true,
   };
 }

@@ -101,54 +101,128 @@ async function parseResponse(response: Response): Promise<unknown> {
 /* Main request function                                                      */
 /* -------------------------------------------------------------------------- */
 
+type ApiRequestOptions = RequestInit & {
+  query?: Record<string, string | number | undefined>;
+  skipDefaultAuth?: boolean;
+};
+
+// export async function apiRequest<T>(
+//   path: string,
+//   options: RequestInit & {
+//     query?: Record<string, string | number | undefined>;
+//   } = {},
+// ): Promise<T> {
+//   const { query, headers, ...requestOptions } = options;
+
+//   const token = getAuthToken();
+
+//   const response = await fetch(buildUrl(path, query), {
+//     ...requestOptions,
+
+//     headers: {
+//       Accept: "application/json",
+
+//       ...(requestOptions.body !== undefined
+//         ? {
+//             "Content-Type": "application/json",
+//           }
+//         : {}),
+
+//       /*
+//        * Automatically authenticate
+//        * requests when a token exists.
+//        */
+//       ...(token
+//         ? {
+//             Authorization: `Bearer ${token}`,
+//           }
+//         : {}),
+
+//       ...headers,
+//     },
+//   });
+
+// const data = await parseResponse(response);
+// console.log(data);
+
+// if (!response.ok) {
+//   /*
+//    * Only clear the globally stored Sanctum token when
+//    * this request used the default authentication token.
+//    *
+//    * Customer dining-session requests supply their own
+//    * Authorization header. A failed customer token must
+//    * not log out the restaurant staff user.
+//    */
+//   const hasExplicitAuthorizationHeader = new Headers(headers).has(
+//     "Authorization",
+//   );
+
+//   if (response.status === 401 && !hasExplicitAuthorizationHeader) {
+//     clearAuthToken();
+//   }
+
+//   const message =
+//     isRecord(data) && typeof data.message === "string"
+//       ? data.message
+//       : `Request failed with HTTP ${response.status}`;
+
+//   throw new ApiError(message, response.status, data);
+// }
+
+// return data as T;
+// }
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & {
-    query?: Record<string, string | number | undefined>;
-  } = {},
+  options: ApiRequestOptions = {},
 ): Promise<T> {
-  const { query, headers, ...requestOptions } = options;
+  const {
+    query,
+    headers,
+    skipDefaultAuth = false,
+    ...requestOptions
+  } = options;
 
-  const token = getAuthToken();
+  const suppliedHeaders = new Headers(headers);
+
+  // Customer cookie-auth requests can explicitly skip staff authentication.
+  const token = skipDefaultAuth ? null : getAuthToken();
+
+  const usesDefaultAuth =
+    Boolean(token) && !suppliedHeaders.has("Authorization");
+
+  const requestHeaders = new Headers({
+    Accept: "application/json",
+  });
+
+  if (
+    requestOptions.body !== undefined &&
+    !suppliedHeaders.has("Content-Type")
+  ) {
+    requestHeaders.set("Content-Type", "application/json");
+  }
+
+  if (usesDefaultAuth && token) {
+    requestHeaders.set("Authorization", `Bearer ${token}`);
+  }
+
+  // Explicit request headers take precedence.
+  suppliedHeaders.forEach((value, key) => {
+    requestHeaders.set(key, value);
+  });
 
   const response = await fetch(buildUrl(path, query), {
     ...requestOptions,
-
-    headers: {
-      Accept: "application/json",
-
-      ...(requestOptions.body !== undefined
-        ? {
-            "Content-Type": "application/json",
-          }
-        : {}),
-
-      /*
-       * Automatically authenticate
-       * requests when a token exists.
-       */
-      ...(token
-        ? {
-            Authorization: `Bearer ${token}`,
-          }
-        : {}),
-
-      ...headers,
-    },
+    headers: requestHeaders,
   });
 
   const data = await parseResponse(response);
-  console.log(data);
 
   if (!response.ok) {
-    /*
-     * The server says the token is invalid,
-     * expired, revoked, or otherwise unauthorized.
-     *
-     * Remove the local copy so AuthContext does
-     * not keep trying to use a dead token.
-     */
-    if (response.status === 401) {
+    // Never clear staff authentication because a customer cookie
+    // or dining-session credential failed.
+    if (response.status === 401 && usesDefaultAuth) {
       clearAuthToken();
     }
 

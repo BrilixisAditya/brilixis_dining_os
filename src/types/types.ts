@@ -1,40 +1,47 @@
 import { MenuItem } from "./menuData";
 
-export interface CartItemModifier {
-  modifierId: string;
+// export interface CartItemModifier {
+//   modifierId: string;
 
-  modifierGroupId: string;
-  modifierGroupName: string;
+//   modifierGroupId: string;
+//   modifierGroupName: string;
 
-  modifierName: string;
+//   modifierName: string;
 
-  modifierType: "include" | "exclude";
+//   modifierType: "include" | "exclude";
 
-  // Price snapshot for frontend display.
-  // Laravel recalculates the authoritative price.
-  modifierPrice: number;
-}
+//   // Price snapshot for frontend display.
+//   // Laravel recalculates the authoritative price.
+//   modifierPrice: number;
+// }
 
-export interface CartItem {
-  id: string;
+// // export interface CartItem {
+// //   id: string;
 
-  menuItem: MenuItem;
+// //   menuItem: MenuItem;
 
-  quantity: number;
+// //   quantity: number;
 
-  // Actual database-backed modifier selections.
-  modifiers: CartItemModifier[];
+// //   // Actual database-backed modifier selections.
+// //   modifiers: CartItemModifier[];
 
-  // Temporary legacy fields.
-  // We will remove these after updating the modal and drawer.
-  /** @deprecated Use modifiers instead. */
-  excludedIngredients: string[];
+//   // Temporary legacy fields.
+//   // We will remove these after updating the modal and drawer.
+//   /** @deprecated Use modifiers instead. */
+//   excludedIngredients: string[];
 
-  /** @deprecated Use modifiers instead. */
-  addedIngredients: string[];
+//   /** @deprecated Use modifiers instead. */
+//   addedIngredients: string[];
 
-  customInstructions: string;
-}
+//   customInstructions: string;
+// }
+
+// Backward-compatible exports.
+// Cart types are now owned by the cart feature.
+export type {
+  CartItem,
+  CartItemModifier,
+} from "../features/cart/types/cart.types";
 
 export interface OrderItem {
   id: string;

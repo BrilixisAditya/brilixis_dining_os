@@ -15,6 +15,7 @@ interface MenuSectionProps {
   onCustomizeItem: (itemId: string) => void;
   activeCategory: string;
   setActiveCategory: (value: string) => void;
+  canEditCart: boolean;
 }
 
 export const MenuSection: React.FC<MenuSectionProps> = ({
@@ -22,6 +23,7 @@ export const MenuSection: React.FC<MenuSectionProps> = ({
   onCustomizeItem,
   activeCategory,
   setActiveCategory,
+  canEditCart,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [dietFilter, setDietFilter] = useState<"all" | "veg" | "nonveg">("all");
@@ -300,10 +302,12 @@ export const MenuSection: React.FC<MenuSectionProps> = ({
                       </button>
                     ) : (
                       <button
+                        disabled={!canEditCart || isSoldOut}
                         onClick={() => onCustomizeItem(item.id)}
                         className="btn-outline px-4 py-2.5 rounded-2xl hover:bg-[#E76F51] hover:text-white hover:border-[#E76F51] text-xs font-display flex items-center gap-1.5"
                       >
-                        <Plus size={14} className="text-[#E76F51]" /> Add Dish
+                        <Plus size={14} className="text-[#E76F51]" />
+                        {canEditCart ? "Add Dish" : "Ordering Locked"}
                       </button>
                     )}
                   </div>

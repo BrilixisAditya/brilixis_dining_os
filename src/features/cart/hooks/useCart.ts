@@ -1,127 +1,24 @@
 import { useEffect, useState } from "react";
 
-import { CartItem, CartItemModifier } from "../types/types";
+import { CartItem, CartItemModifier, CartState } from "../types/cart.types";
 
-import { MenuItem } from "../types/menuData";
+import {
+  CART_TTL_MS,
+  clearCartStorage,
+  persistCartToStorage,
+  restoreCartFromStorage,
+} from "../utils/cartStorage";
 
-const CART_STORAGE_VERSION = 1;
+import {
+  createCartItemId,
+  haveSameLegacySelections,
+  haveSameModifiers,
+  normalizeNotes,
+} from "../utils/cartItem.utils";
 
-// Expire a draft after 12 hours without cart modifications.
-const CART_TTL_MS = 12 * 60 * 60 * 1000;
+import { MenuItem } from "@/src/types/menuData";
 
-interface CartState {
-  sessionId: string | null;
-  items: CartItem[];
-  updatedAt: number | null;
-  isReady: boolean;
-}
-
-interface CartStorageRecord {
-  version: number;
-  diningSessionId: string;
-  updatedAt: number;
-  items: CartItem[];
-}
-
-function getCartStorageKey(sessionId: string): string {
-  return `brilixis:customer-cart:v${CART_STORAGE_VERSION}:${sessionId}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((item) => typeof item === "string")
-  );
-}
-
-function isCartItemModifier(value: unknown): value is CartItemModifier {
-  if (!isRecord(value)) return false;
-
-  return (
-    typeof value.modifierId === "string" &&
-    typeof value.modifierGroupId === "string" &&
-    typeof value.modifierGroupName === "string" &&
-    typeof value.modifierName === "string" &&
-    (value.modifierType === "include" || value.modifierType === "exclude") &&
-    typeof value.modifierPrice === "number" &&
-    Number.isFinite(value.modifierPrice) &&
-    value.modifierPrice >= 0
-  );
-}
-
-/**
- * Validate restored localStorage data.
- *
- * Browser storage is untrusted and may be malformed or edited.
- */
-function isPersistedCartItem(value: unknown): value is CartItem {
-  if (!isRecord(value)) return false;
-
-  const menuItem = value.menuItem;
-
-  if (!isRecord(menuItem)) return false;
-
-  if (
-    typeof menuItem.id !== "string" ||
-    typeof menuItem.name !== "string" ||
-    typeof menuItem.price !== "number" ||
-    !Number.isFinite(menuItem.price) ||
-    menuItem.price < 0
-  ) {
-    return false;
-  }
-
-  return (
-    typeof value.id === "string" &&
-    typeof value.quantity === "number" &&
-    Number.isFinite(value.quantity) &&
-    value.quantity > 0 &&
-    Array.isArray(value.modifiers) &&
-    value.modifiers.every(isCartItemModifier) &&
-    isStringArray(value.excludedIngredients) &&
-    isStringArray(value.addedIngredients) &&
-    typeof value.customInstructions === "string"
-  );
-}
-
-function normalizeStrings(values: string[]): string[] {
-  return [...new Set(values)].sort();
-}
-
-function normalizeNotes(notes: string): string {
-  return notes.trim().toLowerCase();
-}
-
-function createCartItemId(menuItemId: string): string {
-  const uniqueId =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-  return `${menuItemId}-${uniqueId}`;
-}
-
-function haveSameModifiers(
-  first: CartItemModifier[],
-  second: CartItemModifier[],
-): boolean {
-  const firstIds = first.map((modifier) => modifier.modifierId).sort();
-  const secondIds = second.map((modifier) => modifier.modifierId).sort();
-
-  return JSON.stringify(firstIds) === JSON.stringify(secondIds);
-}
-
-function haveSameLegacySelections(first: string[], second: string[]): boolean {
-  return (
-    JSON.stringify(normalizeStrings(first)) ===
-    JSON.stringify(normalizeStrings(second))
-  );
-}
-
-function useCart(diningSessionId: string | null) {
+function useCart(diningSessionId: string | null, canEditCart: boolean = true) {
   const [cartState, setCartState] = useState<CartState>({
     sessionId: diningSessionId,
     items: [],
@@ -147,58 +44,15 @@ function useCart(diningSessionId: string | null) {
     let cancelled = false;
 
     const sessionId = diningSessionId;
-    const storageKey = getCartStorageKey(sessionId);
 
-    let restoredItems: CartItem[] = [];
-    let restoredUpdatedAt: number | null = null;
-
-    try {
-      const storedValue = localStorage.getItem(storageKey);
-
-      if (storedValue) {
-        const parsed: unknown = JSON.parse(storedValue);
-
-        if (
-          isRecord(parsed) &&
-          parsed.version === CART_STORAGE_VERSION &&
-          parsed.diningSessionId === sessionId &&
-          typeof parsed.updatedAt === "number" &&
-          Number.isFinite(parsed.updatedAt) &&
-          Array.isArray(parsed.items) &&
-          parsed.items.every(isPersistedCartItem)
-        ) {
-          const now = Date.now();
-          const age = now - parsed.updatedAt;
-
-          const isNotExpired = age >= 0 && age < CART_TTL_MS;
-
-          if (isNotExpired && parsed.items.length > 0) {
-            restoredItems = parsed.items;
-            restoredUpdatedAt = parsed.updatedAt;
-          } else {
-            localStorage.removeItem(storageKey);
-          }
-        } else {
-          // Malformed, incompatible or mismatched session data.
-          localStorage.removeItem(storageKey);
-        }
-      }
-    } catch (error) {
-      // Includes invalid JSON and browser storage failures.
-      console.warn("Unable to restore customer cart:", error);
-
-      try {
-        localStorage.removeItem(storageKey);
-      } catch {
-        // Storage may be unavailable.
-      }
-    }
+    // Storage validation and restoration are handled by the utility.
+    const restoredCart = restoreCartFromStorage(sessionId);
 
     if (!cancelled) {
       setCartState({
         sessionId,
-        items: restoredItems,
-        updatedAt: restoredUpdatedAt,
+        items: restoredCart.items,
+        updatedAt: restoredCart.updatedAt,
         isReady: true,
       });
     }
@@ -223,32 +77,14 @@ function useCart(diningSessionId: string | null) {
       return;
     }
 
-    const storageKey = getCartStorageKey(diningSessionId);
-
     if (cartState.items.length === 0) {
-      try {
-        localStorage.removeItem(storageKey);
-      } catch (error) {
-        console.warn("Unable to clear customer cart storage:", error);
-      }
-
+      clearCartStorage(diningSessionId);
       return;
     }
 
     if (cartState.updatedAt === null) return;
 
-    const storageRecord: CartStorageRecord = {
-      version: CART_STORAGE_VERSION,
-      diningSessionId,
-      updatedAt: cartState.updatedAt,
-      items: cartState.items,
-    };
-
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(storageRecord));
-    } catch (error) {
-      console.warn("Unable to save customer cart:", error);
-    }
+    persistCartToStorage(diningSessionId, cartState.items, cartState.updatedAt);
   }, [diningSessionId, cartState]);
 
   /*
@@ -304,7 +140,7 @@ function useCart(diningSessionId: string | null) {
    * Internal helper for adding or merging cart lines.
    */
   const addOrMergeCartItem = (newItem: Omit<CartItem, "id">): void => {
-    if (!diningSessionId || !isCartReady) return;
+    if (!diningSessionId || !isCartReady || !canEditCart) return;
 
     // Generate outside the state updater.
     const newCartItemId = createCartItemId(newItem.menuItem.id);
@@ -421,7 +257,7 @@ function useCart(diningSessionId: string | null) {
   };
 
   const removeFromCart = (cartItemId: string): void => {
-    if (!isCartReady || !diningSessionId) return;
+    if (!isCartReady || !diningSessionId || !canEditCart) return;
 
     setCartState((previousState) => {
       if (
@@ -451,6 +287,7 @@ function useCart(diningSessionId: string | null) {
     cartItemId: string,
     quantity: number,
   ): void => {
+    if (!canEditCart) return;
     if (!Number.isFinite(quantity)) return;
 
     if (quantity <= 0) {
@@ -509,6 +346,7 @@ function useCart(diningSessionId: string | null) {
   return {
     cart,
     isCartReady,
+    canEditCart,
     addToCart,
     addConfiguredToCart,
     removeFromCart,

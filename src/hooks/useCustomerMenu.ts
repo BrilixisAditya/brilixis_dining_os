@@ -9,6 +9,22 @@ import {
   DiningSessionContext,
 } from "../services/customer/dining_session.service";
 
+import type { DiningSessionCredentials } from "../services/customer/dining_session_auth.service";
+
+import {
+  clearDiningSessionCredentials,
+  getDiningSessionCredentials,
+  getMyDiningSession,
+  joinDiningSession,
+} from "../services/customer/dining_session_auth.service";
+
+import { getCurrentGroupOrder } from "../features/cart/services/cart.service";
+
+import type {
+  CurrentGroupOrder,
+  GroupOrderParticipantState,
+} from "../features/cart/services/cart.service";
+
 import { getCustomerMenuItems } from "../services/customer/menu.service";
 
 import { getTableQrToken } from "../utils/customerQr";
@@ -20,37 +36,75 @@ interface CustomerMenuState {
   qrToken: string | null;
   session: DiningSessionContext | null;
   menuItems: MenuItem[];
+
+  credentials: DiningSessionCredentials | null;
+
+  currentGroupOrder: CurrentGroupOrder | null;
+  participantState: GroupOrderParticipantState | null;
+
   isLoading: boolean;
   error: string | null;
   isSessionExpired: boolean;
+
+  isJoinModalOpen: boolean;
+  isJoining: boolean;
+  joinError: string | null;
+  groupOrderError: string | null;
+
   reload: () => Promise<void>;
   rejoinCurrentSession: () => Promise<void>;
+
+  updateCredentials: (credentials: DiningSessionCredentials | null) => void;
+
+  joinActiveSession: () => Promise<void>;
+  continueAsMenuViewer: () => void;
+  openJoinModal: () => void;
+
+  refreshCurrentGroupOrder: () => Promise<void>;
+  isCredentialValidationBlocked: boolean;
 }
 
-// Helper function to get session key name
+// Helper function to get session key name.
 function getDiningSessionStorageKey(qrToken: string): string {
   return `customer:dining-session:${qrToken}`;
 }
 
+function getJoinModalStorageKey(
+  qrToken: string,
+  diningSessionId: string,
+): string {
+  return `customer:join-modal-dismissed:${qrToken}:${diningSessionId}`;
+}
+
+function hasDismissedJoinModal(
+  qrToken: string,
+  diningSessionId: string,
+): boolean {
+  try {
+    return (
+      sessionStorage.getItem(
+        getJoinModalStorageKey(qrToken, diningSessionId),
+      ) === "true"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function dismissJoinModal(qrToken: string, diningSessionId: string): void {
+  try {
+    sessionStorage.setItem(
+      getJoinModalStorageKey(qrToken, diningSessionId),
+      "true",
+    );
+  } catch {
+    // The modal can still be dismissed for the current render.
+  }
+}
+
 /**
- * Handles the complete customer bootstrap flow:
- *
- * URL
- *   ↓
- * QR token
- *   ↓
- * Laravel QR/session validation
- *   ↓
- * dining session
- *   ↓
- * restaurantId + tableId
- *   ↓
- * menu API
- *   ↓
- * menuItems
- *
- * CustomerPage should consume this hook instead of
- * directly calling API services.
+ * Handles customer QR bootstrap, authentication,
+ * menu loading and shared group-order state.
  */
 export function useCustomerMenu(): CustomerMenuState {
   const [qrToken, setQrToken] = useState<string | null>(null);
@@ -59,44 +113,169 @@ export function useCustomerMenu(): CustomerMenuState {
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
 
+  const [credentials, setCredentials] =
+    useState<DiningSessionCredentials | null>(null);
+
+  const [currentGroupOrder, setCurrentGroupOrder] =
+    useState<CurrentGroupOrder | null>(null);
+
+  const [participantState, setParticipantState] =
+    useState<GroupOrderParticipantState | null>(null);
+
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const [error, setError] = useState<string | null>(null);
 
   const [isSessionExpired, setIsSessionExpired] = useState<boolean>(false);
 
+  const [isJoinModalOpen, setIsJoinModalOpen] = useState<boolean>(false);
+
+  const [isJoining, setIsJoining] = useState<boolean>(false);
+
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  const [groupOrderError, setGroupOrderError] = useState<string | null>(null);
+
+  const [isCredentialValidationBlocked, setIsCredentialValidationBlocked] =
+    useState(false);
+
   /**
-   * Loads/reloads the customer's dining context
+   * Fetch the latest shared group order for a verified
+   * host or guest credential.
+   */
+  const fetchCurrentGroupOrder = useCallback(
+    async (customerCredentials: DiningSessionCredentials) => {
+      const response = await getCurrentGroupOrder({
+        restaurantId: customerCredentials.restaurantId,
+        diningSessionId: customerCredentials.diningSessionId,
+        accessToken: customerCredentials.accessToken,
+      });
+
+      setCurrentGroupOrder(response.data.order);
+      setParticipantState(response.data.participant);
+      setSession((currentSession) =>
+        currentSession
+          ? {
+              ...currentSession,
+              hasGroupOrder:
+                currentSession.hasGroupOrder || response.data.order !== null,
+            }
+          : currentSession,
+      );
+    },
+    [],
+  );
+
+  /**
+   * Refresh the current shared group order.
+   *
+   * Call this after successful order creation or contribution.
+   */
+  const refreshCurrentGroupOrder = useCallback(async () => {
+    if (!credentials) {
+      setCurrentGroupOrder(null);
+      setParticipantState(null);
+      return;
+    }
+
+    setGroupOrderError(null);
+    setSession((currentSession) =>
+      currentSession
+        ? { ...currentSession, hasGroupOrder: true }
+        : currentSession,
+    );
+
+    try {
+      await fetchCurrentGroupOrder(credentials);
+    } catch (requestError) {
+      setGroupOrderError(
+        getApiErrorMessage(requestError, "Unable to refresh the group order."),
+      );
+    }
+  }, [credentials, fetchCurrentGroupOrder]);
+
+  /**
+   * Update host/guest credentials.
+   *
+   * This is used by the host OTP flow after verification
+   * and also refreshes the current order.
+   */
+  const updateCredentials = useCallback(
+    (nextCredentials: DiningSessionCredentials | null) => {
+      // Validate before putting credentials into React state.
+      if (
+        nextCredentials &&
+        session &&
+        (nextCredentials.restaurantId !== session.restaurantId ||
+          nextCredentials.diningSessionId !== session.diningSessionId)
+      ) {
+        clearDiningSessionCredentials(
+          nextCredentials.restaurantId,
+          nextCredentials.diningSessionId,
+        );
+
+        setGroupOrderError(
+          "Customer credentials do not match the current dining session.",
+        );
+        return;
+      }
+
+      setCredentials(nextCredentials);
+      setIsCredentialValidationBlocked(false);
+
+      if (!nextCredentials) {
+        setCurrentGroupOrder(null);
+        setParticipantState(null);
+        return;
+      }
+
+      setGroupOrderError(null);
+
+      void fetchCurrentGroupOrder(nextCredentials).catch((requestError) => {
+        setGroupOrderError(
+          getApiErrorMessage(
+            requestError,
+            "Unable to load the current group order.",
+          ),
+        );
+      });
+    },
+    [session, fetchCurrentGroupOrder],
+  );
+
+  /**
+   * Loads the customer's dining context, credentials
    * and restaurant menu.
    */
   const load = useCallback(async () => {
     setIsLoading(true);
+    setIsCredentialValidationBlocked(false);
     setError(null);
     setIsSessionExpired(false);
+    setIsJoinModalOpen(false);
+    setJoinError(null);
+    setGroupOrderError(null);
+
+    setCurrentGroupOrder(null);
+    setParticipantState(null);
 
     /*
-     * Step 1:
-     *
-     * Read the QR token from the current URL.
+     * Step 1: Read the QR token from the current URL.
      */
     const token = getTableQrToken();
 
     setQrToken(token);
 
-    /*
-     * No token means the customer did not arrive
-     * through a valid table QR link.
-     */
     if (!token) {
       setSession(null);
       setMenuItems([]);
+      setCredentials(null);
 
       setError(
         "This menu link is missing a table QR token. Please scan the table QR code again.",
       );
 
       setIsLoading(false);
-
       return;
     }
 
@@ -105,16 +284,7 @@ export function useCustomerMenu(): CustomerMenuState {
 
     try {
       /*
-       * Step 2:
-       *
-       * Send the QR token to Laravel.
-       *
-       * Laravel validates the QR and returns:
-       *
-       * diningSessionId
-       * tableId
-       * tableNumber / tableName
-       * restaurantId
+       * Step 2: Resolve the dining session through Laravel.
        */
       const storageKey = getDiningSessionStorageKey(token);
 
@@ -128,32 +298,87 @@ export function useCustomerMenu(): CustomerMenuState {
       sessionStorage.setItem(storageKey, diningSession.diningSessionId);
 
       setSession(diningSession);
+      setCredentials(null);
 
-      // Session entry succeeded. Subsequent errors are not
-      // automatically classified as session-expiry errors.
+      /*
+       * Step 3: Restore and validate an existing credential.
+       */
+      let credentialValidationFailed = false;
+
+      const storedCredentials = getDiningSessionCredentials(
+        diningSession.restaurantId,
+        diningSession.diningSessionId,
+      );
+
+      let verifiedCredentials: DiningSessionCredentials | null = null;
+
+      if (storedCredentials) {
+        try {
+          verifiedCredentials = await getMyDiningSession(
+            diningSession.restaurantId,
+            diningSession.diningSessionId,
+          );
+        } catch (credentialError) {
+          if (
+            credentialError instanceof ApiError &&
+            [401, 403, 409].includes(credentialError.status)
+          ) {
+            clearDiningSessionCredentials(
+              diningSession.restaurantId,
+              diningSession.diningSessionId,
+            );
+          } else {
+            // Preserve credentials and don't offer another login
+            // while temporary connectivity/server errors occur.
+            credentialValidationFailed = true;
+            setIsCredentialValidationBlocked(true);
+          }
+        }
+      }
+
+      setCredentials(verifiedCredentials);
+
+      /*
+       * Step 4: Fetch the current shared order for authenticated
+       * participants.
+       */
+      if (verifiedCredentials) {
+        try {
+          await fetchCurrentGroupOrder(verifiedCredentials);
+        } catch (requestError) {
+          setGroupOrderError(
+            getApiErrorMessage(
+              requestError,
+              "Unable to load the current group order.",
+            ),
+          );
+        }
+      } else {
+        /*
+         * A fresh browser entering an existing dining session
+         * should receive the join option.
+         *
+         * A browser refreshing its own session should not
+         * receive the modal again.
+         */
+
+        const shouldShowJoinModal =
+          diningSession.hasGroupOrder === true &&
+          !credentialValidationFailed &&
+          !hasDismissedJoinModal(token, diningSession.diningSessionId);
+
+        setIsJoinModalOpen(shouldShowJoinModal);
+      }
+
       enteringSession = false;
 
       /*
-       * Step 3:
-       *
-       * Use the resolved restaurant/table IDs
-       * to request the restaurant menu.
-       *
-       * We do NOT take restaurant_id or table_id
-       * from the URL.
-       *
-       * Laravel's validated session is the source
-       * of truth.
+       * Step 5: Load the restaurant menu.
        */
       const items = await getCustomerMenuItems({
         qrToken: token,
       });
 
-      /*
-       * Step 4:
-       *
-       * Give the normalized menu to the UI.
-       */
       setMenuItems(items);
     } catch (requestError) {
       const sessionExpired =
@@ -163,12 +388,12 @@ export function useCustomerMenu(): CustomerMenuState {
         requestError.status === 409;
 
       setIsSessionExpired(sessionExpired);
-      /*
-       * Clear previously loaded customer data
-       * when the bootstrap process fails.
-       */
+
       setSession(null);
       setMenuItems([]);
+      setCredentials(null);
+      setCurrentGroupOrder(null);
+      setParticipantState(null);
 
       setError(
         getApiErrorMessage(
@@ -179,26 +404,199 @@ export function useCustomerMenu(): CustomerMenuState {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [fetchCurrentGroupOrder]);
 
+  /**
+   * Join the current dining session as an anonymous guest.
+   *
+   * No OTP is required.
+   */
+  const joinActiveSession = useCallback(async () => {
+    if (!qrToken || !session) {
+      setJoinError(
+        "Dining session information is missing. Please scan the QR code again.",
+      );
+      return;
+    }
+
+    if (!session.hasGroupOrder) {
+      setJoinError("The host has not placed the first group order yet.");
+      return;
+    }
+    if (isCredentialValidationBlocked) return;
+
+    if (isJoining) return;
+
+    setIsJoining(true);
+    setJoinError(null);
+
+    try {
+      const result = await joinDiningSession(qrToken, session.diningSessionId);
+
+      const guestCredentials = result.credentials;
+
+      /*
+       * Never accept a credential for a different session.
+       */
+      if (
+        guestCredentials.role !== "guest" ||
+        guestCredentials.restaurantId !== session.restaurantId ||
+        guestCredentials.diningSessionId !== session.diningSessionId
+      ) {
+        clearDiningSessionCredentials(
+          guestCredentials.restaurantId,
+          guestCredentials.diningSessionId,
+        );
+
+        throw new Error(
+          "The server returned credentials for a different dining session.",
+        );
+      }
+
+      try {
+        sessionStorage.removeItem(
+          getJoinModalStorageKey(qrToken, session.diningSessionId),
+        );
+      } catch {
+        // Credential storage remains independent of modal dismissal.
+      }
+
+      setCredentials(guestCredentials);
+      setIsJoinModalOpen(false);
+
+      /*
+       * Joining and fetching the shared order are separate operations.
+       * A successful join must remain valid even if order retrieval fails.
+       */
+      try {
+        setGroupOrderError(null);
+        await fetchCurrentGroupOrder(guestCredentials);
+      } catch (requestError) {
+        setGroupOrderError(
+          getApiErrorMessage(
+            requestError,
+            "You joined successfully, but the shared order could not be loaded.",
+          ),
+        );
+      }
+    } catch (requestError) {
+      setJoinError(
+        getApiErrorMessage(requestError, "Unable to join this dining session."),
+      );
+    } finally {
+      setIsJoining(false);
+    }
+  }, [
+    qrToken,
+    session,
+    isJoining,
+    fetchCurrentGroupOrder,
+    isCredentialValidationBlocked,
+  ]);
+
+  /**
+   * Continue browsing without joining the dining session.
+   */
+  const continueAsMenuViewer = useCallback(() => {
+    if (qrToken && session) {
+      dismissJoinModal(qrToken, session.diningSessionId);
+    }
+
+    setIsJoinModalOpen(false);
+    setJoinError(null);
+  }, [qrToken, session]);
+
+  /**
+   * Allow a menu viewer to open the join modal later.
+   */
+  const openJoinModal = useCallback(() => {
+    if (!session?.hasGroupOrder || credentials || isCredentialValidationBlocked)
+      return;
+
+    setJoinError(null);
+    setIsJoinModalOpen(true);
+  }, [session, credentials, isCredentialValidationBlocked]);
+
+  /**
+   * Clear the previous session ID only after explicit user action.
+   */
   const rejoinCurrentSession = useCallback(async () => {
     const token = getTableQrToken();
 
     if (token) {
       const storageKey = getDiningSessionStorageKey(token);
-
-      // Clear the previous session only after explicit user action.
       sessionStorage.removeItem(storageKey);
     }
 
-    // Bootstrap again without the previous session ID.
     await load();
   }, [load]);
 
-  /*
-   * Automatically bootstrap the customer page
-   * when the component mounts.
-   */
+  // const diningSessionId = session?.diningSessionId ?? null;
+  // const hasGroupOrder = session?.hasGroupOrder === true;
+
+  // useEffect(() => {
+  //   if (
+  //     isLoading ||
+  //     !qrToken ||
+  //     !diningSessionId ||
+  //     credentials ||
+  //     hasGroupOrder ||
+  //     isCredentialValidationBlocked
+  //   ) {
+  //     return;
+  //   }
+
+  //   let cancelled = false;
+
+  //   const checkGroupOrderAvailability = async () => {
+  //     try {
+  //       const latestSession = await enterDiningSession(
+  //         qrToken,
+  //         diningSessionId,
+  //       );
+
+  //       if (cancelled) return;
+
+  //       setSession((currentSession) => {
+  //         if (
+  //           !currentSession ||
+  //           currentSession.diningSessionId !== latestSession.diningSessionId
+  //         ) {
+  //           return currentSession;
+  //         }
+
+  //         return {
+  //           ...currentSession,
+  //           hasGroupOrder:
+  //             currentSession.hasGroupOrder || latestSession.hasGroupOrder,
+  //         };
+  //       });
+  //     } catch {
+  //       // A temporary polling failure should not interrupt menu browsing.
+  //     }
+  //   };
+
+  //   // Check immediately when polling starts.
+  //   void checkGroupOrderAvailability();
+
+  //   const intervalId = window.setInterval(
+  //     () => void checkGroupOrderAvailability(),
+  //     15000,
+  //   );
+
+  //   return () => {
+  //     cancelled = true;
+  //     window.clearInterval(intervalId);
+  //   };
+  // }, [
+  //   isLoading,
+  //   qrToken,
+  //   diningSessionId,
+  //   credentials,
+  //   hasGroupOrder,
+  //   isCredentialValidationBlocked,
+  // ]);
+
   useEffect(() => {
     void load();
   }, [load]);
@@ -207,10 +605,30 @@ export function useCustomerMenu(): CustomerMenuState {
     qrToken,
     session,
     menuItems,
+    credentials,
+
+    currentGroupOrder,
+    participantState,
+
     isLoading,
     error,
     isSessionExpired,
+
+    isJoinModalOpen,
+    isJoining,
+    joinError,
+    groupOrderError,
+
     reload: load,
     rejoinCurrentSession,
+
+    updateCredentials,
+
+    joinActiveSession,
+    continueAsMenuViewer,
+    openJoinModal,
+
+    refreshCurrentGroupOrder,
+    isCredentialValidationBlocked,
   };
 }

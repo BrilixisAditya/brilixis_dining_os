@@ -1,18 +1,19 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { X, Plus, Minus, Check } from "lucide-react";
-import { MenuItem } from "../../../types/menuData";
+import { X, Plus, Minus } from "lucide-react";
 
-import { getCustomerMenuItemDetails } from "../../../services/customer/menu.service";
+import type { MenuItem, CustomerMenuModifierGroup } from "@/src/types/menuData";
 
-import { getApiErrorMessage } from "../../../services/api/client";
+import { getCustomerMenuItemDetails } from "@/src/services/customer/menu.service";
 
-import { CartItemModifier } from "../../../types/types";
-import { CustomerMenuModifierGroup } from "../../../types/menuData";
+import { getApiErrorMessage } from "@/src/services/api/client";
 
-interface ItemSelectorModalProps {
+import type { CartItemModifier } from "@/src/features/cart/types/cart.types";
+
+interface MenuItemDetailsModalProps {
   item: MenuItem | null;
   qrToken: string;
+  canEditCart: boolean;
   onClose: () => void;
 
   addConfiguredToCart: (
@@ -23,9 +24,10 @@ interface ItemSelectorModalProps {
   ) => void;
 }
 
-export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
+export const MenuItemDetailsModal: React.FC<MenuItemDetailsModalProps> = ({
   item,
   qrToken,
+  canEditCart,
   onClose,
   addConfiguredToCart,
 }) => {
@@ -166,6 +168,7 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
   );
 
   const handleConfirmAdd = () => {
+    if (!canEditCart) return;
     if (!item || isLoadingModifiers || modifierLoadError) {
       return;
     }
@@ -387,7 +390,7 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
-                                    disabled={isDisabled}
+                                    disabled={!canEditCart || isDisabled}
                                     onChange={() =>
                                       handleToggleModifier(group, modifier.id)
                                     }
@@ -445,6 +448,7 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
                   <textarea
                     placeholder="Allergy alerts, spice preference, or specific chef instructions..."
                     value={customInstructions}
+                    disabled={!canEditCart}
                     onChange={(e) => setCustomInstructions(e.target.value)}
                     rows={3}
                     className="input-field p-3.5 text-xs focus:border-[#E76F51] resize-none shadow-brilixis-sm font-sans"
@@ -460,6 +464,7 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
                     id="customizer-stepper"
                   >
                     <button
+                      disabled={!canEditCart}
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                       className="p-2 text-[#6B7280] hover:text-[#E76F51] transition-colors cursor-pointer"
                       title="Decrease Quantity"
@@ -471,6 +476,7 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
                       {quantity}
                     </span>
                     <button
+                      disabled={!canEditCart}
                       onClick={() => setQuantity((q) => q + 1)}
                       className="p-2 text-[#6B7280] hover:text-[#E76F51] transition-colors cursor-pointer"
                       title="Increase Quantity"
@@ -483,7 +489,9 @@ export const ItemSelectorModal: React.FC<ItemSelectorModalProps> = ({
                   {/* Confirm CTA */}
                   <button
                     onClick={handleConfirmAdd}
-                    disabled={isLoadingModifiers || !!modifierLoadError}
+                    disabled={
+                      !canEditCart || isLoadingModifiers || !!modifierLoadError
+                    }
                     className="btn-primary flex-1 py-4 px-6 text-xs uppercase tracking-wider text-center disabled:opacity-50"
                     id="stepper-confirm-order"
                   >

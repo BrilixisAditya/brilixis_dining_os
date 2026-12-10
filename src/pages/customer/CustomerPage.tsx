@@ -7,24 +7,47 @@ import { MenuSection } from "./components/MenuSection";
 import { BillCheckoutProcess } from "./components/BillCheckoutProcess";
 import { WaiterSummoner } from "./components/WaiterSummoner";
 import { MobileSidebar } from "./components/MobileSidebar";
-import { ItemSelectorModal } from "./components/ItemSelectorModal";
-import { CartDrawer } from "./components/CartDrawer";
-import useCart from "@/src/hooks/useCart";
+import { MenuItemDetailsModal } from "@/src/features/cart/components/MenuItemDetailsModal";
+import { CartDrawer } from "@/src/features/cart";
+import useCart from "@/src/features/cart/hooks/useCart";
 import { WaiterRequest } from "@/src/types/types";
 import { triggerCallWaiter } from "@/src/services/waiter_request.service";
 import { useCustomerMenu } from "@/src/hooks/useCustomerMenu";
+import { JoinExistingSessionModal } from "../../features/customer-session/components/JoinExistingSessionModal";
 
 export default function CustomerPage(): React.ReactElement {
   const {
     session,
     menuItems,
+    credentials,
+    updateCredentials,
     isLoading,
     error,
     isSessionExpired,
     reload,
     rejoinCurrentSession,
+    isJoinModalOpen,
+    isJoining,
+    joinError,
+    joinActiveSession: joinActiveGroupOrder,
+    continueAsMenuViewer,
+    openJoinModal,
+    currentGroupOrder,
+    participantState,
+    groupOrderError,
+    refreshCurrentGroupOrder,
+    isCredentialValidationBlocked,
   } = useCustomerMenu();
-  console.log(menuItems);
+
+  const canEditCart = !credentials
+    ? true
+    : participantState?.can_start_next_round === true
+      ? true
+      : currentGroupOrder
+        ? participantState?.can_contribute === true &&
+          participantState.has_submitted === false
+        : !session?.hasGroupOrder && credentials.role === "host";
+
   const {
     cart,
     removeFromCart,
@@ -32,7 +55,7 @@ export default function CustomerPage(): React.ReactElement {
     clearCart,
     addConfiguredToCart,
     isCartReady,
-  } = useCart(session?.diningSessionId ?? null);
+  } = useCart(session?.diningSessionId ?? null, canEditCart);
 
   const [customizingItemId, setCustomizingItemId] = useState<string | null>(
     null,
@@ -43,9 +66,7 @@ export default function CustomerPage(): React.ReactElement {
   const [waiterRequest, setWaiterRequest] = useState<WaiterRequest | null>(
     null,
   );
-  const [allWaiterRequests, setAllWaiterRequests] = useState<WaiterRequest[]>(
-    [],
-  );
+  const [, setAllWaiterRequests] = useState<WaiterRequest[]>([]);
 
   const tableNumber = session?.tableName ?? "None";
   const selectedItemToCustomize = useMemo(
@@ -164,14 +185,29 @@ export default function CustomerPage(): React.ReactElement {
               • Session Active
             </h2>
           </div>
-          <span className="text-[10px] font-mono text-[#8C7A6B] font-bold">
-            QR VERIFIED
-          </span>
+          <div className="flex items-center gap-3 self-end sm:self-auto">
+            {session.hasGroupOrder &&
+              !credentials &&
+              !isCredentialValidationBlocked && (
+                <button
+                  type="button"
+                  onClick={openJoinModal}
+                  className="px-3 py-2 rounded-xl bg-[#C83214] text-white text-[10px] font-bold uppercase tracking-wider"
+                >
+                  Join Group Order
+                </button>
+              )}
+
+            <span className="text-[10px] font-mono text-[#8C7A6B] font-bold">
+              QR VERIFIED
+            </span>
+          </div>
         </motion.div>
 
         <HeroSection
           item={featuredItem}
           onCustomizeItem={setCustomizingItemId}
+          canEditCart={canEditCart}
         />
 
         <MenuSection
@@ -179,6 +215,7 @@ export default function CustomerPage(): React.ReactElement {
           onCustomizeItem={setCustomizingItemId}
           activeCategory={activeCategory}
           setActiveCategory={setActiveCategory}
+          canEditCart={canEditCart}
         />
 
         <BillCheckoutProcess tableNumber={tableNumber} />
@@ -274,9 +311,10 @@ export default function CustomerPage(): React.ReactElement {
       />
 
       {selectedItemToCustomize && (
-        <ItemSelectorModal
+        <MenuItemDetailsModal
           item={selectedItemToCustomize}
           qrToken={session.qrToken}
+          canEditCart={canEditCart}
           onClose={() => setCustomizingItemId(null)}
           addConfiguredToCart={addConfiguredToCart}
         />
@@ -291,6 +329,24 @@ export default function CustomerPage(): React.ReactElement {
         updateCartItemQuantity={updateCartItemQuantity}
         clearCart={clearCart}
         waiterRequest={waiterRequest}
+        session={session}
+        credentials={credentials}
+        onCredentialsChange={updateCredentials}
+        currentGroupOrder={currentGroupOrder}
+        participantState={participantState}
+        groupOrderError={groupOrderError}
+        refreshCurrentGroupOrder={refreshCurrentGroupOrder}
+        canEditCart={canEditCart}
+      />
+
+      <JoinExistingSessionModal
+        isOpen={isJoinModalOpen}
+        restaurantName={session?.restaurantName ?? ""}
+        tableNumber={session?.tableName ?? ""}
+        isJoining={isJoining}
+        error={joinError}
+        onJoin={joinActiveGroupOrder}
+        onContinueBrowsing={continueAsMenuViewer}
       />
     </div>
   );
