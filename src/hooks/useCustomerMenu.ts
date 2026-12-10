@@ -29,6 +29,10 @@ import { getCustomerMenuItems } from "../services/customer/menu.service";
 
 import { getTableQrToken } from "../utils/customerQr";
 
+import { subscribeToCustomerDiningSession } from "../services/websocket/customer-realtime.service";
+
+import { subscribeToMenuViewerDiningSession } from "../services/websocket/menu-viewer-realtime.service";
+
 /**
  * State required by the customer menu page.
  */
@@ -193,6 +197,167 @@ export function useCustomerMenu(): CustomerMenuState {
       );
     }
   }, [credentials, fetchCurrentGroupOrder]);
+
+  /**
+   * Subscribe the authenticated host or guest to their
+   * own dining-session order events.
+   *
+   * Whenever Laravel broadcasts an order event,
+   * fetch the latest order through the REST API.
+   */
+  useEffect(() => {
+    if (!credentials) return;
+
+    let isActive = true;
+    let unsubscribe: (() => void) | undefined;
+
+    try {
+      unsubscribe = subscribeToCustomerDiningSession(credentials, () => {
+        if (!isActive) return;
+
+        // REST remains the source of truth.
+        void refreshCurrentGroupOrder();
+      });
+    } catch (subscriptionError) {
+      setGroupOrderError(
+        getApiErrorMessage(
+          subscriptionError,
+          "Unable to connect to live order updates.",
+        ),
+      );
+    }
+
+    return () => {
+      isActive = false;
+      unsubscribe?.();
+    };
+  }, [credentials, refreshCurrentGroupOrder]);
+
+  /**
+   * Subscribe anonymous menu viewers to group-order availability.
+   *
+   * The channel sends no order details. When notified, the frontend
+   * fetches the latest dining-session state through the REST API.
+   */
+  useEffect(() => {
+    if (
+      isLoading ||
+      !qrToken ||
+      !session ||
+      credentials ||
+      session.hasGroupOrder ||
+      isCredentialValidationBlocked
+    ) {
+      return;
+    }
+
+    let isActive = true;
+    let unsubscribe: (() => void) | undefined;
+
+    // Prevent overlapping availability requests.
+    // If another event arrives during a request, check again afterward.
+    let refreshInProgress = false;
+    let refreshAgain = false;
+
+    const refreshAvailability = async () => {
+      if (!isActive) return;
+
+      if (refreshInProgress) {
+        refreshAgain = true;
+        return;
+      }
+
+      refreshInProgress = true;
+
+      do {
+        refreshAgain = false;
+
+        try {
+          const latestSession = await enterDiningSession(
+            qrToken,
+            session.diningSessionId,
+          );
+
+          if (!isActive) break;
+
+          setGroupOrderError(null);
+
+          setSession((currentSession) => {
+            if (
+              !currentSession ||
+              currentSession.diningSessionId !== session.diningSessionId ||
+              currentSession.restaurantId !== session.restaurantId
+            ) {
+              return currentSession;
+            }
+
+            const hasGroupOrder =
+              currentSession.hasGroupOrder || latestSession.hasGroupOrder;
+
+            if (hasGroupOrder === currentSession.hasGroupOrder) {
+              return currentSession;
+            }
+
+            return {
+              ...currentSession,
+              hasGroupOrder,
+            };
+          });
+        } catch (requestError) {
+          if (!isActive) break;
+
+          setGroupOrderError(
+            getApiErrorMessage(
+              requestError,
+              "Unable to refresh group-order availability.",
+            ),
+          );
+        }
+      } while (refreshAgain && isActive);
+
+      refreshInProgress = false;
+    };
+
+    try {
+      unsubscribe = subscribeToMenuViewerDiningSession(
+        {
+          qrToken,
+          restaurantId: session.restaurantId,
+          diningSessionId: session.diningSessionId,
+        },
+
+        // A group-order availability event arrived.
+        () => {
+          void refreshAvailability();
+        },
+
+        // Subscription succeeded. Check once to cover the
+        // interval between initial QR entry and subscription.
+        () => {
+          void refreshAvailability();
+        },
+        (error) => {
+          if (!isActive) return;
+
+          setGroupOrderError(
+            "Unable to authorize live group-order notifications. Please refresh the menu.",
+          );
+        },
+      );
+    } catch (subscriptionError) {
+      setGroupOrderError(
+        getApiErrorMessage(
+          subscriptionError,
+          "Unable to connect to group-order notifications.",
+        ),
+      );
+    }
+
+    return () => {
+      isActive = false;
+      unsubscribe?.();
+    };
+  }, [isLoading, qrToken, session, credentials, isCredentialValidationBlocked]);
 
   /**
    * Update host/guest credentials.
