@@ -48,7 +48,7 @@ export interface OrderItemModifier {
   price: number;
 }
 
-interface CreateOrderRequest {
+export interface CreateOrderRequest {
   qrToken: string;
   diningSessionId: string;
   idempotencyKey: string;

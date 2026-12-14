@@ -1,71 +1,74 @@
 // services/order.service.ts
+import { apiRequest } from "./api/client";
 
 import {
-    Order,
-    OrderStatus,
-    CreateOrderRequest,
-    UpdateOrderRequest,
+  Order,
+  OrderStatus,
+  CreateOrderRequest,
+  UpdateOrderRequest,
 } from "../types/order_type";
+import { ApiResponse, StaffOrder } from "../types/staff_order.types";
 
 /* -------------------------------------------------------------------------- */
 /*                               ORDER QUERIES                                */
 /* -------------------------------------------------------------------------- */
 
+export async function getPendingOrders(): Promise<StaffOrder[]> {
+  const response = await apiRequest<ApiResponse<StaffOrder[]>>(
+    "/api/v1/restaurant/orders/pending",
+    {
+      method: "GET",
+    },
+  );
+
+  return response.data;
+}
+
 /**
  * Get all orders.
  */
 export async function getOrders(): Promise<Order[]> {
-    // TODO:
-    // return api.get("/orders");
+  // TODO:
+  // return api.get("/orders");
 
-    return [];
+  return [];
 }
 
 /**
  * Get one order.
  */
-export async function getOrderById(
-    orderId: string
-): Promise<Order | null> {
+export async function getOrderById(orderId: string): Promise<Order | null> {
+  // TODO:
+  // return api.get(`/orders/${orderId}`);
 
-    // TODO:
-    // return api.get(`/orders/${orderId}`);
-
-    return null;
+  return null;
 }
 
 /**
  * Create new order.
  */
-export async function createOrder(
-    payload: CreateOrderRequest
-): Promise<void> {
-
-    // TODO:
-    // POST /orders
+export async function createOrder(payload: CreateOrderRequest): Promise<void> {
+  // TODO:
+  // POST /orders
 }
 
 /**
  * Update order.
  */
 export async function updateOrder(
-    orderId: string,
-    payload: UpdateOrderRequest
+  orderId: string,
+  payload: UpdateOrderRequest,
 ): Promise<void> {
-
-    // TODO:
-    // PATCH /orders/{id}
+  // TODO:
+  // PATCH /orders/{id}
 }
 
 /**
  * Cancel order.
  */
-export async function cancelOrder(
-    orderId: string
-): Promise<void> {
-
-    // TODO:
-    // PATCH /orders/{id}/cancel
+export async function cancelOrder(orderId: string): Promise<void> {
+  // TODO:
+  // PATCH /orders/{id}/cancel
 }
 
 /* -------------------------------------------------------------------------- */
@@ -76,36 +79,31 @@ export async function cancelOrder(
  * Add item into existing order.
  */
 export async function addOrderItem(
-    orderId: string,
-    itemId: string,
-    quantity: number
+  orderId: string,
+  itemId: string,
+  quantity: number,
 ): Promise<void> {
-
-    // TODO:
-    // POST /orders/{id}/items
+  // TODO:
+  // POST /orders/{id}/items
 }
 
 /**
  * Update order item quantity.
  */
 export async function updateOrderItem(
-    orderItemId: string,
-    quantity: number
+  orderItemId: string,
+  quantity: number,
 ): Promise<void> {
-
-    // TODO:
-    // PATCH /order-items/{id}
+  // TODO:
+  // PATCH /order-items/{id}
 }
 
 /**
  * Remove item.
  */
-export async function removeOrderItem(
-    orderItemId: string
-): Promise<void> {
-
-    // TODO:
-    // DELETE /order-items/{id}
+export async function removeOrderItem(orderItemId: string): Promise<void> {
+  // TODO:
+  // DELETE /order-items/{id}
 }
 
 /* -------------------------------------------------------------------------- */
@@ -113,72 +111,53 @@ export async function removeOrderItem(
 /* -------------------------------------------------------------------------- */
 
 export async function updateOrderStatus(
-    orderId: string,
-    status: OrderStatus
+  orderId: string,
+  status: OrderStatus,
 ): Promise<void> {
-
-    // TODO:
-    // PATCH /orders/{id}/status
+  // TODO:
+  // PATCH /orders/{id}/status
 }
 
 /**
  * Waiter confirms order.
  */
-export async function confirmOrder(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function confirmOrder(orderId: string): Promise<void> {
+  // TODO
 }
 
 /**
  * Send order to kitchen.
  */
-export async function sendToKitchen(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function sendToKitchen(orderId: string): Promise<void> {
+  // TODO
 }
 
 /**
  * Kitchen starts preparing.
  */
-export async function startPreparing(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function startPreparing(orderId: string): Promise<void> {
+  // TODO
 }
 
 /**
  * Kitchen marks ready.
  */
-export async function markReady(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function markReady(orderId: string): Promise<void> {
+  // TODO
 }
 
 /**
  * Waiter serves order.
  */
-export async function markServed(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function markServed(orderId: string): Promise<void> {
+  // TODO
 }
 
 /**
  * Order completed.
  */
-export async function completeOrder(
-    orderId: string
-): Promise<void> {
-
-    // TODO
+export async function completeOrder(orderId: string): Promise<void> {
+  // TODO
 }
 
 /* -------------------------------------------------------------------------- */
@@ -188,22 +167,16 @@ export async function completeOrder(
 /**
  * Customer requests bill.
  */
-export async function requestBill(
-    orderId: string
-): Promise<void> {
-
-    // TODO:
-    // POST /orders/{id}/request-bill
+export async function requestBill(orderId: string): Promise<void> {
+  // TODO:
+  // POST /orders/{id}/request-bill
 }
 
 /**
  * Customer reorders previous order.
  */
-export async function reorder(
-    previousOrderId: string
-): Promise<void> {
-
-    // TODO
+export async function reorder(previousOrderId: string): Promise<void> {
+  // TODO
 }
 
 /* -------------------------------------------------------------------------- */
@@ -211,43 +184,72 @@ export async function reorder(
 /* -------------------------------------------------------------------------- */
 
 /**
+ * Approve a pending restaurant order.
+ */
+export async function approveOrder(orderId: string): Promise<StaffOrder> {
+  const response = await apiRequest<ApiResponse<StaffOrder>>(
+    `/api/v1/restaurant/orders/${encodeURIComponent(orderId)}/approve`,
+    {
+      method: "POST",
+    },
+  );
+
+  if (!response.success) {
+    throw new Error(response.message || "Unable to approve order.");
+  }
+
+  return response.data;
+}
+
+/**
+ * Reject a pending restaurant order.
+ */
+export async function rejectOrder(
+  orderId: string,
+): Promise<{ id: number; status: number }> {
+  const response = await apiRequest<
+    ApiResponse<{ id: number; status: number }>
+  >(`/api/v1/restaurant/orders/${encodeURIComponent(orderId)}/reject`, {
+    method: "POST",
+  });
+
+  if (!response.success) {
+    throw new Error(response.message || "Unable to reject order.");
+  }
+
+  return response.data;
+}
+
+/**
  * Assign waiter.
  */
 export async function assignWaiter(
-    orderId: string,
-    waiterId: string
+  orderId: string,
+  waiterId: string,
 ): Promise<void> {
-
-    // TODO
+  // TODO
 }
 
 /* -------------------------------------------------------------------------- */
 /*                               FILTERS                                      */
 /* -------------------------------------------------------------------------- */
 
-export async function getOrdersByStatus(
-    status: OrderStatus
-): Promise<Order[]> {
+export async function getOrdersByStatus(status: OrderStatus): Promise<Order[]> {
+  // TODO
 
-    // TODO
-
-    return [];
+  return [];
 }
 
-export async function getOrdersByTable(
-    tableId: string
-): Promise<Order[]> {
+export async function getOrdersByTable(tableId: string): Promise<Order[]> {
+  // TODO
 
-    // TODO
-
-    return [];
+  return [];
 }
 
 export async function getOrdersByCustomer(
-    customerId: string
+  customerId: string,
 ): Promise<Order[]> {
+  // TODO
 
-    // TODO
-
-    return [];
+  return [];
 }

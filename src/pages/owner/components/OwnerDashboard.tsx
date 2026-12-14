@@ -1,37 +1,57 @@
-import React, { useMemo, useState } from 'react';
-import { TrendingUp, Users, DollarSign, Receipt, ChefHat, LogOut } from 'lucide-react';
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, PieChart, Pie, Cell } from 'recharts';
-import useOrders from '@/src/hooks/useOrders';
-import { WaiterRequest } from '@/src/types/types';
-import { useNavigate } from 'react-router-dom';
+import React, { useMemo, useState } from "react";
+import {
+  TrendingUp,
+  Users,
+  DollarSign,
+  Receipt,
+  ChefHat,
+  LogOut,
+} from "lucide-react";
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+import useOrders from "@/src/hooks/useOrders";
+import { WaiterRequest } from "@/src/types/types";
+import { useNavigate } from "react-router-dom";
 
 export const OwnerDashboard: React.FC = () => {
-  const {orders:allOrders} = useOrders();
+  const { orders: allOrders } = useOrders();
 
-  const [allWaiterRequests, setAllWaiterRequest] = useState<WaiterRequest[]>([]);
+  const [allWaiterRequests, setAllWaiterRequest] = useState<WaiterRequest[]>(
+    [],
+  );
 
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    navigate('/auth/login');
+    navigate("/auth/login");
   };
 
   // Compile calculations safely from live + historical data
   const stats = useMemo(() => {
-    const paidOrders = allOrders.filter((o) => o.status === 'paid');
+    const paidOrders = allOrders.filter((o) => o.status === "paid");
     const revenue = paidOrders.reduce((sum, o) => sum + o.total, 0);
     const ordersCount = paidOrders.length;
     const aov = ordersCount > 0 ? Math.round(revenue / ordersCount) : 0;
-    
+
     // Busy tables count (has active draft/kitchen order or active pager call)
     const activeTables = new Set<number>();
     allOrders.forEach((o) => {
-      if (o.status !== 'paid') {
+      if (o.status !== "paid") {
         activeTables.add(o.tableNumber);
       }
     });
     allWaiterRequests.forEach((w) => {
-      activeTables.add(w?.tableNumber ?? 0);
+      activeTables.add(Number(w?.tableNumber ?? 0));
     });
 
     const occupancyRate = (activeTables.size / 10) * 100;
@@ -48,19 +68,25 @@ export const OwnerDashboard: React.FC = () => {
   // Aggregate daily sales over the last 3 visible calendar dates
   const dailySalesData = useMemo(() => {
     const salesMap: Record<string, number> = {};
-    const paidOrders = allOrders.filter((o) => o.status === 'paid');
-    
+    const paidOrders = allOrders.filter((o) => o.status === "paid");
+
     // Seed dates to provide beautiful default scales
     for (let i = 4; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const label = d.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      });
       salesMap[label] = 0;
     }
 
     paidOrders.forEach((ord) => {
       const d = new Date(ord.createdAt);
-      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const label = d.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      });
       // If within our range, sum the total
       if (salesMap[label] !== undefined) {
         salesMap[label] += ord.total;
@@ -69,44 +95,54 @@ export const OwnerDashboard: React.FC = () => {
       }
     });
 
-    return Object.entries(salesMap).map(([date, revenue]) => ({
-      date,
-      Revenue: Math.round(revenue),
-    })).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    return Object.entries(salesMap)
+      .map(([date, revenue]) => ({
+        date,
+        Revenue: Math.round(revenue),
+      }))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [allOrders]);
 
   // Aggregate Category performance for Pie chart
   const categoryChartData = useMemo(() => {
     const counts: Record<string, number> = {
-      'Starters': 0,
-      'Appetizers': 0,
-      'Main Course': 0,
-      'Beverages': 0,
-      'Desserts': 0,
+      Starters: 0,
+      Appetizers: 0,
+      "Main Course": 0,
+      Beverages: 0,
+      Desserts: 0,
     };
 
-    const paidOrders = allOrders.filter((o) => o.status === 'paid');
+    const paidOrders = allOrders.filter((o) => o.status === "paid");
     paidOrders.forEach((ord) => {
       ord.items.forEach((it) => {
-        let catLabel = 'Main Course';
-        if (it.menuItem.category === 'starters') catLabel = 'Starters';
-        else if (it.menuItem.category === 'appetizers') catLabel = 'Appetizers';
-        else if (it.menuItem.category === 'beverages') catLabel = 'Beverages';
-        else if (it.menuItem.category === 'desserts') catLabel = 'Desserts';
-        
+        let catLabel = "Main Course";
+        if (it.menuItem.category === "starters") catLabel = "Starters";
+        else if (it.menuItem.category === "appetizers") catLabel = "Appetizers";
+        else if (it.menuItem.category === "beverages") catLabel = "Beverages";
+        else if (it.menuItem.category === "desserts") catLabel = "Desserts";
+
         counts[catLabel] += it.quantity;
       });
     });
 
     const PIE_COLORS_MAPPING = [
-      { name: 'Starters', value: counts['Starters'] || 1, color: '#E76F51' },
-      { name: 'Appetizers', value: counts['Appetizers'] || 1, color: '#F4A261' },
-      { name: 'Main Course', value: counts['Main Course'] || 1, color: '#2A9D8F' },
-      { name: 'Beverages', value: counts['Beverages'] || 1, color: '#264653' },
-      { name: 'Desserts', value: counts['Desserts'] || 1, color: '#E9C46A' },
+      { name: "Starters", value: counts["Starters"] || 1, color: "#E76F51" },
+      {
+        name: "Appetizers",
+        value: counts["Appetizers"] || 1,
+        color: "#F4A261",
+      },
+      {
+        name: "Main Course",
+        value: counts["Main Course"] || 1,
+        color: "#2A9D8F",
+      },
+      { name: "Beverages", value: counts["Beverages"] || 1, color: "#264653" },
+      { name: "Desserts", value: counts["Desserts"] || 1, color: "#E9C46A" },
     ];
 
-    return PIE_COLORS_MAPPING.filter(c => c.value > 0);
+    return PIE_COLORS_MAPPING.filter((c) => c.value > 0);
   }, [allOrders]);
 
   return (
@@ -142,16 +178,22 @@ export const OwnerDashboard: React.FC = () => {
         {/* Metric 1 */}
         <div className="card-surface p-5">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">Gross Sales</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">
+              Gross Sales
+            </span>
             <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700">
               <DollarSign size={15} />
             </div>
           </div>
-          <p className="text-sm font-mono text-emerald-600 font-bold leading-none mb-1.5">+12.4% Active</p>
+          <p className="text-sm font-mono text-emerald-600 font-bold leading-none mb-1.5">
+            +12.4% Active
+          </p>
           <div className="flex items-baseline gap-0.5 leading-none">
-            <span className="text-sm font-mono text-[#E76F51] font-bold">₹</span>
+            <span className="text-sm font-mono text-[#E76F51] font-bold">
+              ₹
+            </span>
             <span className="text-2xl font-display font-black text-[#2D2D2D] tracking-tight">
-              {stats.revenue.toLocaleString('en-IN')}
+              {stats.revenue.toLocaleString("en-IN")}
             </span>
           </div>
         </div>
@@ -159,14 +201,20 @@ export const OwnerDashboard: React.FC = () => {
         {/* Metric 2 */}
         <div className="card-surface p-5">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">Ticket Size (AOV)</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">
+              Ticket Size (AOV)
+            </span>
             <div className="p-2.5 rounded-xl bg-[#E76F51]/5 text-[#E76F51]">
               <TrendingUp size={15} />
             </div>
           </div>
-          <p className="text-sm font-mono text-[#6B7280] font-medium leading-none mb-1.5">Avg Dinner Cap</p>
+          <p className="text-sm font-mono text-[#6B7280] font-medium leading-none mb-1.5">
+            Avg Dinner Cap
+          </p>
           <div className="flex items-baseline gap-0.5 leading-none">
-            <span className="text-sm font-mono text-[#E76F51] font-bold">₹</span>
+            <span className="text-sm font-mono text-[#E76F51] font-bold">
+              ₹
+            </span>
             <span className="text-2xl font-display font-black text-[#2D2D2D] tracking-tight">
               {stats.aov}
             </span>
@@ -176,40 +224,55 @@ export const OwnerDashboard: React.FC = () => {
         {/* Metric 3 */}
         <div className="card-surface p-5">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">Receipts Cleared</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">
+              Receipts Cleared
+            </span>
             <div className="p-2.5 rounded-xl bg-[#FFFDF8] text-[#6B7280] border border-[#ECE7E1]">
               <Receipt size={15} />
             </div>
           </div>
-          <p className="text-sm font-mono text-[#2D2D2D] font-bold leading-none mb-1.5">{stats.ordersCount} Total bills</p>
+          <p className="text-sm font-mono text-[#2D2D2D] font-bold leading-none mb-1.5">
+            {stats.ordersCount} Total bills
+          </p>
           <div className="flex items-baseline gap-1 leading-none">
             <span className="text-2xl font-display font-black text-[#2D2D2D] tracking-tight">
               {stats.ordersCount}
             </span>
-            <span className="text-[10px] font-mono text-[#6B7280] uppercase font-bold">Paid</span>
+            <span className="text-[10px] font-mono text-[#6B7280] uppercase font-bold">
+              Paid
+            </span>
           </div>
         </div>
 
         {/* Metric 4 */}
         <div className="card-surface p-5">
           <div className="flex items-center justify-between mb-4">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">Table Occupancy</span>
+            <span className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280] font-bold">
+              Table Occupancy
+            </span>
             <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700">
               <Users size={15} />
             </div>
           </div>
-          <p className="text-sm font-mono text-[#6B7280] font-medium leading-none mb-1.5">{stats.occupancy} active tables</p>
+          <p className="text-sm font-mono text-[#6B7280] font-medium leading-none mb-1.5">
+            {stats.occupancy} active tables
+          </p>
           <div className="flex items-baseline gap-1 leading-none">
             <span className="text-2xl font-display font-black text-[#2D2D2D] tracking-tight">
               {stats.occupancyRate}%
             </span>
-            <span className="text-[10px] font-mono text-emerald-600 font-bold">Live</span>
+            <span className="text-[10px] font-mono text-emerald-600 font-bold">
+              Live
+            </span>
           </div>
         </div>
       </div>
 
       {/* Main Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="owner-chart-row">
+      <div
+        className="grid grid-cols-1 lg:grid-cols-3 gap-6"
+        id="owner-chart-row"
+      >
         {/* Left Area Line Chart */}
         <div className="lg:col-span-2 card-surface p-6 flex flex-col justify-between">
           <div className="mb-4">
@@ -226,22 +289,62 @@ export const OwnerDashboard: React.FC = () => {
 
           <div className="h-72 w-full mt-2" id="sales-area-chart">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={dailySalesData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart
+                data={dailySalesData}
+                margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+              >
                 <defs>
                   <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#E76F51" stopOpacity={0.15}/>
-                    <stop offset="95%" stopColor="#E76F51" stopOpacity={0}/>
+                    <stop offset="5%" stopColor="#E76F51" stopOpacity={0.15} />
+                    <stop offset="95%" stopColor="#E76F51" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#ECE7E1" />
-                <XAxis dataKey="date" tickLine={false} axisLine={false} style={{ fontSize: '10px', fill: '#6B7280', fontFamily: 'JetBrains Mono' }} />
-                <YAxis tickLine={false} axisLine={false} style={{ fontSize: '10px', fill: '#6B7280', fontFamily: 'JetBrains Mono' }} />
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#FFFDF8', borderRadius: '12px', border: '1px solid #ECE7E1', fontFamily: 'Plus Jakarta Sans' }}
-                  labelStyle={{ fontSize: '11px', fontWeight: 'bold', color: '#2D2D2D' }}
-                  itemStyle={{ fontSize: '12px', color: '#E76F51' }}
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="#ECE7E1"
                 />
-                <Area type="monotone" dataKey="Revenue" stroke="#E76F51" strokeWidth={2.5} fillOpacity={1} fill="url(#colorRevenue)" />
+                <XAxis
+                  dataKey="date"
+                  tickLine={false}
+                  axisLine={false}
+                  style={{
+                    fontSize: "10px",
+                    fill: "#6B7280",
+                    fontFamily: "JetBrains Mono",
+                  }}
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  style={{
+                    fontSize: "10px",
+                    fill: "#6B7280",
+                    fontFamily: "JetBrains Mono",
+                  }}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#FFFDF8",
+                    borderRadius: "12px",
+                    border: "1px solid #ECE7E1",
+                    fontFamily: "Plus Jakarta Sans",
+                  }}
+                  labelStyle={{
+                    fontSize: "11px",
+                    fontWeight: "bold",
+                    color: "#2D2D2D",
+                  }}
+                  itemStyle={{ fontSize: "12px", color: "#E76F51" }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="Revenue"
+                  stroke="#E76F51"
+                  strokeWidth={2.5}
+                  fillOpacity={1}
+                  fill="url(#colorRevenue)"
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -258,7 +361,10 @@ export const OwnerDashboard: React.FC = () => {
             </h3>
           </div>
 
-          <div className="h-56 w-full flex items-center justify-center relative my-4" id="category-pie-chart">
+          <div
+            className="h-56 w-full flex items-center justify-center relative my-4"
+            id="category-pie-chart"
+          >
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
@@ -274,13 +380,17 @@ export const OwnerDashboard: React.FC = () => {
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Pie>
-                <Tooltip 
-                  contentStyle={{ backgroundColor: '#FFFDF8', borderRadius: '10px', border: '1px solid #ECE7E1' }}
-                  itemStyle={{ fontSize: '11px', color: '#2D2D2D' }}
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#FFFDF8",
+                    borderRadius: "10px",
+                    border: "1px solid #ECE7E1",
+                  }}
+                  itemStyle={{ fontSize: "11px", color: "#2D2D2D" }}
                 />
               </PieChart>
             </ResponsiveContainer>
-            
+
             {/* Center label inside Pie */}
             <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <span className="text-[10px] font-mono font-bold tracking-widest text-[#6B7280] uppercase leading-none">
@@ -289,19 +399,31 @@ export const OwnerDashboard: React.FC = () => {
               <span className="text-2xl font-display font-black text-[#2D2D2D] mt-0.5">
                 {categoryChartData.reduce((acc, c) => acc + c.value, 0)}
               </span>
-              <span className="text-[9px] text-[#6B7280] font-mono leading-none mt-0.5">Dishes sold</span>
+              <span className="text-[9px] text-[#6B7280] font-mono leading-none mt-0.5">
+                Dishes sold
+              </span>
             </div>
           </div>
 
           {/* Table index descriptors */}
           <div className="space-y-1.5" id="category-pie-legend">
             {categoryChartData.map((cat, i) => (
-              <div key={i} className="flex justify-between items-center text-xs">
+              <div
+                key={i}
+                className="flex justify-between items-center text-xs"
+              >
                 <div className="flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: cat.color }} />
-                  <span className="text-[#2D2D2D] font-display font-medium">{cat.name}</span>
+                  <div
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: cat.color }}
+                  />
+                  <span className="text-[#2D2D2D] font-display font-medium">
+                    {cat.name}
+                  </span>
                 </div>
-                <span className="font-mono font-bold text-[#2D2D2D]">{cat.value} items</span>
+                <span className="font-mono font-bold text-[#2D2D2D]">
+                  {cat.value} items
+                </span>
               </div>
             ))}
           </div>
@@ -313,7 +435,10 @@ export const OwnerDashboard: React.FC = () => {
         <div className="flex items-center gap-2">
           <ChefHat size={14} className="text-[#E76F51]" />
           <span className="text-[#6B7280]">
-            Hush Terminal sync status: <span className="font-bold text-emerald-600">Secure Live Stream</span>
+            Hush Terminal sync status:{" "}
+            <span className="font-bold text-emerald-600">
+              Secure Live Stream
+            </span>
           </span>
         </div>
         <div className="text-[10px] text-[#6B7280] font-mono">

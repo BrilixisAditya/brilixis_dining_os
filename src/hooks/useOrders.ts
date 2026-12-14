@@ -1,42 +1,152 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
 import { TableOrder } from "../types/types";
+import { StaffOrder } from "../types/staff_order.types";
+import { mapStaffOrder } from "../adapters/staff-order.adapter";
+
+import {
+  getPendingOrders,
+  approveOrder,
+  rejectOrder,
+} from "../services/order.service";
+import { getApiErrorMessage } from "../services/api/client";
 
 const useOrders = () => {
+  // Existing legacy UI state — preserve for now.
   const [orders, setOrders] = useState<TableOrder[]>([]);
 
-  function createOrder() {
-    // TODO order.service.ts
-  }
+  // Backend pending orders.
+  const [pendingOrders, setPendingOrders] = useState<StaffOrder[]>([]);
 
-  function updateOrder() {
-    // TODO
-  }
+  const waiterOrders = useMemo(
+    () => pendingOrders.map(mapStaffOrder),
+    [pendingOrders],
+  );
 
-  function cancelOrder() {
-    // TODO
-  }
+  const [isLoadingPendingOrders, setIsLoadingPendingOrders] = useState(false);
 
-  function sendToKitchen() {
-    // TODO
-  }
+  const [pendingOrdersError, setPendingOrdersError] = useState<string | null>(
+    null,
+  );
 
-  function markPreparing() {
-    // TODO
-  }
+  // Tracks which order is currently being approved or rejected.
+  const [processingOrderId, setProcessingOrderId] = useState<string | null>(
+    null,
+  );
 
-  function markReady() {
-    // TODO
-  }
+  // Stores errors from approve/reject operations.
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
 
-  function markServed() {
-    // TODO
-  }
+  const refreshPendingOrders = useCallback(async () => {
+    setIsLoadingPendingOrders(true);
+    setPendingOrdersError(null);
 
-  function completeOrder() {
-    // TODO
-  }
+    try {
+      const response = await getPendingOrders();
 
-  return {orders, createOrder, updateOrder, cancelOrder, sendToKitchen, markPreparing, markReady, markServed, completeOrder};
+      setPendingOrders(response);
+    } catch (error: unknown) {
+      setPendingOrdersError(
+        getApiErrorMessage(error, "Unable to fetch pending orders."),
+      );
+    } finally {
+      setIsLoadingPendingOrders(false);
+    }
+  }, []);
+
+  const approvePendingOrder = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      setProcessingOrderId(orderId);
+      setOrderActionError(null);
+
+      try {
+        await approveOrder(orderId);
+
+        // Remove the approved order from the pending queue.
+        setPendingOrders((currentOrders) =>
+          currentOrders.filter((order) => String(order.id) !== orderId),
+        );
+
+        return true;
+      } catch (error: unknown) {
+        setOrderActionError(
+          getApiErrorMessage(error, "Unable to approve this order."),
+        );
+
+        return false;
+      } finally {
+        setProcessingOrderId(null);
+      }
+    },
+    [],
+  );
+
+  const rejectPendingOrder = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      setProcessingOrderId(orderId);
+      setOrderActionError(null);
+
+      try {
+        await rejectOrder(orderId);
+
+        // Remove the rejected order from the pending queue.
+        setPendingOrders((currentOrders) =>
+          currentOrders.filter((order) => String(order.id) !== orderId),
+        );
+
+        return true;
+      } catch (error: unknown) {
+        setOrderActionError(
+          getApiErrorMessage(error, "Unable to reject this order."),
+        );
+
+        return false;
+      } finally {
+        setProcessingOrderId(null);
+      }
+    },
+    [],
+  );
+
+  // Fetch pending orders when the hook mounts.
+  useEffect(() => {
+    void refreshPendingOrders();
+  }, [refreshPendingOrders]);
+
+  // Existing placeholders — we'll implement these later.
+  function createOrder() {}
+  function updateOrder() {}
+  function cancelOrder() {}
+  function sendToKitchen() {}
+  function markPreparing() {}
+  function markReady() {}
+  function markServed() {}
+  function completeOrder() {}
+
+  return {
+    orders,
+    createOrder,
+    updateOrder,
+    cancelOrder,
+    sendToKitchen,
+    markPreparing,
+    markReady,
+    markServed,
+    completeOrder,
+
+    // New backend data and fetch controls.
+    pendingOrders,
+    waiterOrders,
+    isLoadingPendingOrders,
+    pendingOrdersError,
+    refreshPendingOrders,
+
+    // Approval and rejection.
+    approvePendingOrder,
+    rejectPendingOrder,
+    processingOrderId,
+    orderActionError,
+  };
 };
 
 export default useOrders;
