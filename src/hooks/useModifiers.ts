@@ -119,12 +119,14 @@ export default function useModifiers({
     setError(null);
 
     try {
-      const response = await ModifierService.getModifiers(
+      // Always fetch the first page to discover the total number of pages.
+      const firstResponse = await ModifierService.getModifiers(
         requestedGroupId,
         {
           search: search.trim() || undefined,
           status,
           per_page: perPage,
+          page: 1,
         },
         controller.signal,
       );
@@ -138,9 +140,27 @@ export default function useModifiers({
         return;
       }
 
-      setModifiers(sortModifiers(response.modifiers));
-      setPagination(response.pagination);
-    } catch (error) {
+      const { lastPage } = firstResponse.pagination;
+
+      // Fetch all remaining pages.
+      const remainingPageRequests = Array.from(
+        { length: Math.max(0, lastPage - 1) },
+        (_, index) =>
+          ModifierService.getModifiers(
+            requestedGroupId,
+            {
+              search: search.trim() || undefined,
+              status,
+              per_page: perPage,
+              page: index + 2,
+            },
+            controller.signal,
+          ),
+      );
+
+      const remainingResponses = await Promise.all(remainingPageRequests);
+
+      // Check again before updating state.
       if (
         requestId !== latestModifiersRequestId.current ||
         controller.signal.aborted ||
@@ -148,6 +168,28 @@ export default function useModifiers({
       ) {
         return;
       }
+
+      // Combine every page into one array.
+      const allModifiers = [
+        ...firstResponse.modifiers,
+        ...remainingResponses.flatMap((response) => response.modifiers),
+      ];
+
+      setModifiers(sortModifiers(allModifiers));
+
+      // Keep the original pagination metadata.
+      setPagination(firstResponse.pagination);
+    } catch (error: unknown) {
+      if (
+        requestId !== latestModifiersRequestId.current ||
+        controller.signal.aborted ||
+        currentModifierGroupIdRef.current !== requestedGroupId
+      ) {
+        return;
+      }
+
+      // Stop any other page requests if one request fails.
+      controller.abort();
 
       const message = getApiErrorMessage(error, "Unable to load modifiers.");
 

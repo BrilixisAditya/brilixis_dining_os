@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   AttachModifierGroupPayload,
@@ -49,24 +49,46 @@ export default function useMenuItemModifierGroups({
 
   const [error, setError] = useState<string | null>(null);
 
+  const latestAssignmentsRequestId = useRef(0);
+
+  // Tracks the currently selected menu item.
+  const currentMenuItemIdRef = useRef(menuItemId);
+  currentMenuItemIdRef.current = menuItemId;
+
   const refreshAssignments = useCallback(async () => {
-    if (!menuItemId) {
+    const requestedMenuItemId = menuItemId;
+
+    // No menu item selected: invalidate previous requests and clear data.
+    if (!requestedMenuItemId) {
+      latestAssignmentsRequestId.current += 1;
+
       setAssignments([]);
       setError(null);
       setIsLoading(false);
+
       return;
     }
 
-    try {
-      setIsLoading(true);
-      setError(null);
+    const requestId = ++latestAssignmentsRequestId.current;
 
+    setIsLoading(true);
+    setError(null);
+
+    try {
       const result =
-        await MenuItemModifierGroupService.getAssignments(menuItemId);
+        await MenuItemModifierGroupService.getAssignments(requestedMenuItemId);
+
+      // Ignore stale responses or responses for a previously selected item.
+      if (
+        requestId !== latestAssignmentsRequestId.current ||
+        currentMenuItemIdRef.current !== requestedMenuItemId
+      ) {
+        return;
+      }
 
       /*
        * The GET response includes modifierGroup.
-       * If some response ever lacks that relationship,
+       * If some response lacks that relationship,
        * use the already-loaded modifier group list
        * to fill the display information.
        */
@@ -91,7 +113,14 @@ export default function useMenuItemModifierGroups({
       });
 
       setAssignments(normalized);
-    } catch (error) {
+    } catch (error: unknown) {
+      if (
+        requestId !== latestAssignmentsRequestId.current ||
+        currentMenuItemIdRef.current !== requestedMenuItemId
+      ) {
+        return;
+      }
+
       const message = getApiErrorMessage(
         error,
         "Unable to load modifier groups for this menu item.",
@@ -101,12 +130,22 @@ export default function useMenuItemModifierGroups({
 
       console.error("Failed to fetch menu item modifier groups:", error);
     } finally {
-      setIsLoading(false);
+      if (
+        requestId === latestAssignmentsRequestId.current &&
+        currentMenuItemIdRef.current === requestedMenuItemId
+      ) {
+        setIsLoading(false);
+      }
     }
   }, [menuItemId, modifierGroups]);
 
   useEffect(() => {
     void refreshAssignments();
+
+    return () => {
+      // Invalidate the previous request when dependencies change or the hook unmounts.
+      latestAssignmentsRequestId.current += 1;
+    };
   }, [refreshAssignments]);
 
   const attachGroup = useCallback(

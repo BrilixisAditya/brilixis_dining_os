@@ -9,6 +9,7 @@ export type WaiterOrderStatus =
 
 export interface WaiterOrderModifier {
   id: string;
+  modifierId: string;
   name: string;
   price: number;
 }

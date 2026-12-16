@@ -11,6 +11,7 @@ import { AuthUser, UserRole } from "../types/AuthTypes";
 import { AuthService } from "../services/auth.service";
 
 import { clearAuthToken, getAuthToken } from "../services/api/client";
+import { disconnectStaffEcho } from "@/src/services/websocket/echo";
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -149,6 +150,7 @@ function AuthProvider({ children }: AuthProviderProps) {
        * the browser must stop considering
        * this user authenticated.
        */
+      disconnectStaffEcho();
       clearAuthToken();
 
       setUser(null);
@@ -165,6 +167,7 @@ function AuthProvider({ children }: AuthProviderProps) {
     } catch (error) {
       console.error("Logout-all request failed:", error);
     } finally {
+      disconnectStaffEcho();
       clearAuthToken();
 
       setUser(null);

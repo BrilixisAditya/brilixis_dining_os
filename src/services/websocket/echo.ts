@@ -28,6 +28,9 @@ let menuViewerEcho: Echo<"reverb"> | null = null;
 
 let activeMenuViewerQrToken: string | null = null;
 
+let staffEcho: Echo<"reverb"> | null = null;
+let activeStaffToken: string | null = null;
+
 /**
  * Create or reuse the authenticated customer Echo connection.
  */
@@ -178,4 +181,76 @@ export function disconnectMenuViewerEcho(): void {
 
   menuViewerEcho = null;
   activeMenuViewerQrToken = null;
+}
+
+/**
+ * Create or reuse the authenticated staff Echo connection.
+ */
+export function getStaffEcho(accessToken: string): Echo<"reverb"> {
+  if (!accessToken.trim()) {
+    throw new Error("Staff authentication token is required.");
+  }
+
+  // Reuse the existing connection when the token is unchanged.
+  if (staffEcho && activeStaffToken === accessToken) {
+    return staffEcho;
+  }
+
+  // Disconnect an older staff connection if credentials change.
+  staffEcho?.disconnect();
+
+  const appKey = import.meta.env.VITE_REVERB_APP_KEY;
+  const wsHost = import.meta.env.VITE_REVERB_HOST;
+  const wsPort = Number(import.meta.env.VITE_REVERB_PORT || 8080);
+  const scheme = import.meta.env.VITE_REVERB_SCHEME || "http";
+
+  if (!appKey || !wsHost) {
+    throw new Error("Reverb configuration is missing.");
+  }
+
+  if (!Number.isInteger(wsPort) || wsPort < 1 || wsPort > 65535) {
+    throw new Error("Invalid Reverb WebSocket port.");
+  }
+
+  const forceTLS = scheme === "https";
+
+  const authEndpoint = `${API_BASE_URL}/broadcasting/auth`;
+
+  staffEcho = new Echo<"reverb">({
+    broadcaster: "reverb",
+
+    key: appKey,
+
+    wsHost,
+
+    wsPort,
+    wssPort: wsPort,
+
+    forceTLS,
+
+    enabledTransports: ["ws", "wss"],
+
+    authEndpoint,
+
+    auth: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+    },
+  });
+
+  activeStaffToken = accessToken;
+
+  return staffEcho;
+}
+
+/**
+ * Disconnect the staff WebSocket connection.
+ */
+export function disconnectStaffEcho(): void {
+  staffEcho?.disconnect();
+
+  staffEcho = null;
+  activeStaffToken = null;
 }

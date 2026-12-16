@@ -75,6 +75,56 @@ export async function cancelOrder(orderId: string): Promise<void> {
 /*                             ORDER ITEM ACTIONS                             */
 /* -------------------------------------------------------------------------- */
 
+/*
+|--------------------------------------------------------------------------
+| Modify Order Items
+|--------------------------------------------------------------------------
+|
+| Laravel endpoint:
+| PATCH /api/v1/restaurant/orders/{order}/items
+|
+| Supports add, update and remove operations.
+|
+*/
+
+export type ModifyOrderItemsPayload =
+  | {
+      action: "add";
+      menu_item_id: number;
+      quantity: number;
+      modifiers: number[];
+    }
+  | {
+      action: "update";
+      order_item_id: number;
+      quantity: number;
+      modifiers: number[];
+      notes?: string | null;
+    }
+  | {
+      action: "remove";
+      order_item_id: number;
+    };
+
+export async function modifyOrderItems(
+  orderId: string,
+  payload: ModifyOrderItemsPayload,
+): Promise<StaffOrder> {
+  const response = await apiRequest<ApiResponse<StaffOrder>>(
+    `/api/v1/restaurant/orders/${encodeURIComponent(orderId)}/items`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+
+  if (!response.success) {
+    throw new Error(response.message || "Unable to modify order items.");
+  }
+
+  return response.data;
+}
+
 /**
  * Add item into existing order.
  */

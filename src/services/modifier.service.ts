@@ -156,6 +156,7 @@ export class ModifierService {
       search?: string;
       status?: 1 | 2 | 3;
       per_page?: number;
+      page?: number;
     } = {},
     signal?: AbortSignal,
   ): Promise<{
@@ -172,6 +173,7 @@ export class ModifierService {
           search: options.search,
           status: options.status,
           per_page: options.per_page,
+          page: options.page,
         },
       },
     );

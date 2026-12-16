@@ -64,7 +64,11 @@ export function mapStaffOrder(order: StaffOrder): WaiterOrder {
       subtotal: toNumber(item.subtotal_amount),
 
       modifiers: item.modifiers.map((modifier) => ({
+        // Order-item modifier snapshot ID.
         id: String(modifier.id),
+
+        // Actual database modifier ID.
+        modifierId: String(modifier.modifier_id),
 
         name: modifier.modifier_name,
 

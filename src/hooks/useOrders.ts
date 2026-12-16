@@ -8,6 +8,8 @@ import {
   getPendingOrders,
   approveOrder,
   rejectOrder,
+  modifyOrderItems,
+  type ModifyOrderItemsPayload,
 } from "../services/order.service";
 import { getApiErrorMessage } from "../services/api/client";
 
@@ -18,6 +20,7 @@ const useOrders = () => {
   // Backend pending orders.
   const [pendingOrders, setPendingOrders] = useState<StaffOrder[]>([]);
 
+  // Convert backend orders into the format used by the waiter UI.
   const waiterOrders = useMemo(
     () => pendingOrders.map(mapStaffOrder),
     [pendingOrders],
@@ -29,21 +32,19 @@ const useOrders = () => {
     null,
   );
 
-  // Tracks which order is currently being approved or rejected.
   const [processingOrderId, setProcessingOrderId] = useState<string | null>(
     null,
   );
 
-  // Stores errors from approve/reject operations.
   const [orderActionError, setOrderActionError] = useState<string | null>(null);
 
+  // Fetch initial pending orders or recover the queue.
   const refreshPendingOrders = useCallback(async () => {
     setIsLoadingPendingOrders(true);
     setPendingOrdersError(null);
 
     try {
       const response = await getPendingOrders();
-
       setPendingOrders(response);
     } catch (error: unknown) {
       setPendingOrdersError(
@@ -54,6 +55,60 @@ const useOrders = () => {
     }
   }, []);
 
+  // Add a new pending order or replace an existing one.
+  const upsertPendingOrder = useCallback((incomingOrder: StaffOrder) => {
+    setPendingOrders((currentOrders) => {
+      const incomingId = String(incomingOrder.id);
+
+      const existingIndex = currentOrders.findIndex(
+        (order) => String(order.id) === incomingId,
+      );
+
+      if (existingIndex === -1) {
+        return [...currentOrders, incomingOrder];
+      }
+
+      return currentOrders.map((order) =>
+        String(order.id) === incomingId ? incomingOrder : order,
+      );
+    });
+  }, []);
+
+  /*
+|--------------------------------------------------------------------------
+| Modify pending order items
+|--------------------------------------------------------------------------
+|
+| Calls Laravel's unified add/update/remove endpoint.
+| Replaces the local order with the complete API response.
+|
+*/
+
+  const modifyPendingOrderItems = useCallback(
+    async (
+      orderId: string,
+      payload: ModifyOrderItemsPayload,
+    ): Promise<StaffOrder> => {
+      const modifiedOrder = await modifyOrderItems(orderId, payload);
+
+      // Replace the existing pending order with the backend response.
+      upsertPendingOrder(modifiedOrder);
+
+      return modifiedOrder;
+    },
+    [upsertPendingOrder],
+  );
+
+  // Remove an order from the pending queue.
+  const removePendingOrder = useCallback((orderId: string | number) => {
+    const targetId = String(orderId);
+
+    setPendingOrders((currentOrders) =>
+      currentOrders.filter((order) => String(order.id) !== targetId),
+    );
+  }, []);
+
+  // Approve a pending order.
   const approvePendingOrder = useCallback(
     async (orderId: string): Promise<boolean> => {
       setProcessingOrderId(orderId);
@@ -62,10 +117,8 @@ const useOrders = () => {
       try {
         await approveOrder(orderId);
 
-        // Remove the approved order from the pending queue.
-        setPendingOrders((currentOrders) =>
-          currentOrders.filter((order) => String(order.id) !== orderId),
-        );
+        // Update this waiter's UI immediately after API success.
+        removePendingOrder(orderId);
 
         return true;
       } catch (error: unknown) {
@@ -78,9 +131,10 @@ const useOrders = () => {
         setProcessingOrderId(null);
       }
     },
-    [],
+    [removePendingOrder],
   );
 
+  // Reject a pending order.
   const rejectPendingOrder = useCallback(
     async (orderId: string): Promise<boolean> => {
       setProcessingOrderId(orderId);
@@ -89,10 +143,8 @@ const useOrders = () => {
       try {
         await rejectOrder(orderId);
 
-        // Remove the rejected order from the pending queue.
-        setPendingOrders((currentOrders) =>
-          currentOrders.filter((order) => String(order.id) !== orderId),
-        );
+        // Update this waiter's UI immediately after API success.
+        removePendingOrder(orderId);
 
         return true;
       } catch (error: unknown) {
@@ -105,7 +157,7 @@ const useOrders = () => {
         setProcessingOrderId(null);
       }
     },
-    [],
+    [removePendingOrder],
   );
 
   // Fetch pending orders when the hook mounts.
@@ -134,18 +186,25 @@ const useOrders = () => {
     markServed,
     completeOrder,
 
-    // New backend data and fetch controls.
+    // Backend data and fetch controls.
     pendingOrders,
     waiterOrders,
     isLoadingPendingOrders,
     pendingOrdersError,
     refreshPendingOrders,
 
+    // Real-time state operations.
+    upsertPendingOrder,
+    removePendingOrder,
+
     // Approval and rejection.
     approvePendingOrder,
     rejectPendingOrder,
     processingOrderId,
     orderActionError,
+
+    // modification/deletion/addition of order items before approval/rejection
+    modifyPendingOrderItems,
   };
 };
 
