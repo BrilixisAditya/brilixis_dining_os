@@ -234,6 +234,7 @@ export class MenuItemService {
           order: filters.order,
           status: filters.status,
           per_page: filters.per_page,
+          page: filters.page,
         },
       },
     );

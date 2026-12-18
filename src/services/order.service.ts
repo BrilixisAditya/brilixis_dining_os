@@ -25,6 +25,24 @@ export async function getPendingOrders(): Promise<StaffOrder[]> {
 }
 
 /**
+ * Get all ready orders for the authenticated restaurant.
+ */
+export async function getReadyOrders(): Promise<StaffOrder[]> {
+  const response = await apiRequest<ApiResponse<StaffOrder[]>>(
+    "/api/v1/restaurant/orders/ready",
+    {
+      method: "GET",
+    },
+  );
+
+  if (!response.success) {
+    throw new Error(response.message || "Unable to fetch ready orders.");
+  }
+
+  return response.data;
+}
+
+/**
  * Get all orders.
  */
 export async function getOrders(): Promise<Order[]> {
@@ -93,6 +111,7 @@ export type ModifyOrderItemsPayload =
       menu_item_id: number;
       quantity: number;
       modifiers: number[];
+      notes?: string | null;
     }
   | {
       action: "update";
@@ -197,10 +216,22 @@ export async function markReady(orderId: string): Promise<void> {
 }
 
 /**
- * Waiter serves order.
+ * Waiter marks a ready order as served.
  */
-export async function markServed(orderId: string): Promise<void> {
-  // TODO
+export async function markServed(
+  orderId: string,
+): Promise<{ id: number; status: number }> {
+  const response = await apiRequest<
+    ApiResponse<{ id: number; status: number }>
+  >(`/api/v1/restaurant/orders/${encodeURIComponent(orderId)}/served`, {
+    method: "POST",
+  });
+
+  if (!response.success) {
+    throw new Error(response.message || "Unable to mark order as served.");
+  }
+
+  return response.data;
 }
 
 /**

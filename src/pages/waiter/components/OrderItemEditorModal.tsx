@@ -4,8 +4,8 @@ import useOrders from "../../../hooks/useOrders";
 import useModifierGroups from "../../../hooks/useModifierGroups";
 import useMenuItemModifierGroups from "../../../hooks/useMenuItemModifierGroups";
 import useModifiers from "../../../hooks/useModifiers";
-
 import type { ModifyOrderItemsPayload } from "../../../services/order.service";
+import type { RestaurantMenuItem } from "../../../types/types";
 
 // Derive types from the existing hooks.
 type WaiterOrderItem = ReturnType<
@@ -21,13 +21,28 @@ export type UpdateOrderItemPayload = Extract<
   { action: "update" }
 >;
 
-export interface OrderItemEditorModalProps {
+export type AddOrderItemPayload = Extract<
+  ModifyOrderItemsPayload,
+  { action: "add" }
+>;
+
+interface CommonOrderItemEditorProps {
   isOpen: boolean;
-  item: WaiterOrderItem | null;
   orderNotes: string | null;
   onClose: () => void;
-  onSave: (payload: UpdateOrderItemPayload) => Promise<void>;
 }
+
+export type OrderItemEditorModalProps =
+  | (CommonOrderItemEditorProps & {
+      mode: "edit";
+      item: WaiterOrderItem | null;
+      onSave: (payload: UpdateOrderItemPayload) => Promise<void>;
+    })
+  | (CommonOrderItemEditorProps & {
+      mode: "add";
+      item: RestaurantMenuItem | null;
+      onSave: (payload: AddOrderItemPayload) => Promise<void>;
+    });
 
 interface ModifierGroupEditorProps {
   assignment: ModifierGroupAssignment;
@@ -282,13 +297,9 @@ function ModifierGroupEditor({
 |--------------------------------------------------------------------------
 */
 
-const OrderItemEditorModal = ({
-  isOpen,
-  item,
-  orderNotes,
-  onClose,
-  onSave,
-}: OrderItemEditorModalProps) => {
+const OrderItemEditorModal = (props: OrderItemEditorModalProps) => {
+  const { isOpen, orderNotes, onClose } = props;
+
   const [quantity, setQuantity] = useState(1);
 
   const [selectedModifierIds, setSelectedModifierIds] = useState<string[]>([]);
@@ -306,7 +317,12 @@ const OrderItemEditorModal = ({
   const { modifierGroups } = useModifierGroups();
 
   // Load assignments for the currently edited menu item.
-  const menuItemId = isOpen && item ? item.menuItemId : "";
+  const menuItemId =
+    !isOpen || !props.item
+      ? ""
+      : props.mode === "edit"
+        ? props.item.menuItemId
+        : props.item.id;
 
   const {
     assignments,
@@ -319,19 +335,26 @@ const OrderItemEditorModal = ({
 
   // Initialize the editor whenever a different item is opened.
   useEffect(() => {
-    if (!isOpen || !item) return;
+    if (!isOpen || !props.item) return;
 
-    setQuantity(item.quantity);
+    if (props.mode === "edit") {
+      setQuantity(props.item.quantity);
 
-    setSelectedModifierIds([
-      ...new Set(item.modifiers.map((modifier) => modifier.modifierId)),
-    ]);
+      setSelectedModifierIds([
+        ...new Set(props.item.modifiers.map((modifier) => modifier.modifierId)),
+      ]);
+    } else {
+      // A new menu item starts with quantity 1 and no selections.
+      setQuantity(1);
+      setSelectedModifierIds([]);
+    }
 
+    // Chef Instructions belong to the entire order.
     setChefInstructions(orderNotes ?? "");
 
     setGroupValidation({});
     setSaveError(null);
-  }, [isOpen, item?.id, orderNotes]);
+  }, [isOpen, props.mode, props.item?.id, orderNotes]);
 
   const handleToggleModifier = useCallback((modifierId: string) => {
     setSelectedModifierIds((currentIds) =>
@@ -363,7 +386,7 @@ const OrderItemEditorModal = ({
   );
 
   const canSave =
-    Boolean(item) &&
+    Boolean(props.item) &&
     Number.isInteger(quantity) &&
     quantity >= 1 &&
     !isLoadingAssignments &&
@@ -372,16 +395,12 @@ const OrderItemEditorModal = ({
     !isSaving;
 
   const handleSave = async () => {
-    if (!item || !canSave) return;
+    if (!props.item || !canSave) return;
 
-    const orderItemId = Number(item.id);
     const modifierIds = selectedModifierIds.map(Number);
 
-    if (
-      !Number.isSafeInteger(orderItemId) ||
-      modifierIds.some((id) => !Number.isSafeInteger(id))
-    ) {
-      setSaveError("Invalid order item or modifier identifier.");
+    if (modifierIds.some((id) => !Number.isSafeInteger(id))) {
+      setSaveError("Invalid modifier identifier.");
       return;
     }
 
@@ -389,31 +408,63 @@ const OrderItemEditorModal = ({
     setSaveError(null);
 
     try {
-      await onSave({
-        action: "update",
-        order_item_id: orderItemId,
-        quantity,
-        modifiers: modifierIds,
-        notes: chefInstructions.trim() || null,
-      });
+      if (props.mode === "edit") {
+        const orderItemId = Number(props.item.id);
+
+        if (!Number.isSafeInteger(orderItemId)) {
+          throw new Error("Invalid order item identifier.");
+        }
+
+        await props.onSave({
+          action: "update",
+          order_item_id: orderItemId,
+          quantity,
+          modifiers: modifierIds,
+          notes: chefInstructions.trim() || null,
+        });
+      } else {
+        const menuItemId = Number(props.item.id);
+
+        if (!Number.isSafeInteger(menuItemId)) {
+          throw new Error("Invalid menu item identifier.");
+        }
+
+        await props.onSave({
+          action: "add",
+          menu_item_id: menuItemId,
+          quantity,
+          modifiers: modifierIds,
+          notes: chefInstructions.trim() || null,
+        });
+      }
 
       onClose();
     } catch (error: unknown) {
       setSaveError(
         error instanceof Error
           ? error.message
-          : "Unable to update this order item.",
+          : "Unable to save this order item.",
       );
     } finally {
       setIsSaving(false);
     }
   };
 
-  if (!isOpen || !item) {
+  if (!isOpen || !props.item) {
     return null;
   }
 
-  const itemModifierCount = item.modifiers.length;
+  const item = props.item;
+
+  let displayedPrice: number;
+  let modifierCount = 0;
+
+  if (props.mode === "edit") {
+    displayedPrice = props.item.unitPrice;
+    modifierCount = props.item.modifiers.length;
+  } else {
+    displayedPrice = props.item.basePrice;
+  }
 
   return (
     <div
@@ -428,7 +479,7 @@ const OrderItemEditorModal = ({
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <p className="mb-1 text-[10px] font-mono font-bold uppercase tracking-[0.12em] text-[#E76F51]">
-                Adjust Item
+                {props.mode === "add" ? "Add Item" : "Adjust Item"}
               </p>
 
               <h2
@@ -439,10 +490,11 @@ const OrderItemEditorModal = ({
               </h2>
 
               <p className="mt-1 text-[10px] font-mono text-[#9CA3AF]">
-                ₹{item.unitPrice.toFixed(2)} base price
-                {itemModifierCount > 0 &&
-                  ` · ${itemModifierCount} selected modifier${
-                    itemModifierCount === 1 ? "" : "s"
+                ₹{displayedPrice.toFixed(2)}
+                {props.mode === "add" ? " base price" : " current unit price"}
+                {modifierCount > 0 &&
+                  ` · ${modifierCount} selected modifier${
+                    modifierCount === 1 ? "" : "s"
                   }`}
               </p>
             </div>
@@ -642,7 +694,11 @@ const OrderItemEditorModal = ({
               disabled={!canSave}
               className="rounded-full bg-[#E76F51] px-7 py-3 text-[10px] font-display font-black uppercase tracking-[0.08em] text-white shadow-[0_8px_20px_rgba(231,111,81,0.18)] transition-all hover:bg-[#D95E46] hover:shadow-[0_10px_24px_rgba(231,111,81,0.24)] disabled:cursor-not-allowed disabled:bg-[#D8D0C8] disabled:shadow-none"
             >
-              {isSaving ? "Applying..." : "Apply & Recalculate"}
+              {isSaving
+                ? "Saving..."
+                : props.mode === "add"
+                  ? "Add to Order"
+                  : "Apply & Recalculate"}
             </button>
           </div>
         </div>

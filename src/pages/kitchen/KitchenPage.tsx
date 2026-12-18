@@ -1,10 +1,8 @@
 import React from "react";
 import { KitchenPortal } from "./components/KitchenPortal";
 import Navbar from "@/src/components/common/Navbar";
-import { useAuth } from "@/src/context/AuthContext";
 
 const KitchenPage: React.FC = () => {
-  const { user } = useAuth();
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#1F2226] relative">
       <Navbar />

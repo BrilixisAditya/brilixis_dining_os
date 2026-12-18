@@ -6,9 +6,11 @@ import { mapStaffOrder } from "../adapters/staff-order.adapter";
 
 import {
   getPendingOrders,
+  getReadyOrders,
   approveOrder,
   rejectOrder,
   modifyOrderItems,
+  markServed as markServedRequest,
   type ModifyOrderItemsPayload,
 } from "../services/order.service";
 import { getApiErrorMessage } from "../services/api/client";
@@ -19,6 +21,19 @@ const useOrders = () => {
 
   // Backend pending orders.
   const [pendingOrders, setPendingOrders] = useState<StaffOrder[]>([]);
+
+  // Backend ready orders.
+  const [readyOrders, setReadyOrders] = useState<StaffOrder[]>([]);
+
+  // Convert ready orders into the format used by waiter UI.
+  const readyWaiterOrders = useMemo(
+    () => readyOrders.map(mapStaffOrder),
+    [readyOrders],
+  );
+
+  const [isLoadingReadyOrders, setIsLoadingReadyOrders] = useState(false);
+
+  const [readyOrdersError, setReadyOrdersError] = useState<string | null>(null);
 
   // Convert backend orders into the format used by the waiter UI.
   const waiterOrders = useMemo(
@@ -52,6 +67,23 @@ const useOrders = () => {
       );
     } finally {
       setIsLoadingPendingOrders(false);
+    }
+  }, []);
+
+  // Fetch ready orders or recover the ready-to-serve queue.
+  const refreshReadyOrders = useCallback(async () => {
+    setIsLoadingReadyOrders(true);
+    setReadyOrdersError(null);
+
+    try {
+      const response = await getReadyOrders();
+      setReadyOrders(response);
+    } catch (error: unknown) {
+      setReadyOrdersError(
+        getApiErrorMessage(error, "Unable to fetch ready orders."),
+      );
+    } finally {
+      setIsLoadingReadyOrders(false);
     }
   }, []);
 
@@ -104,6 +136,15 @@ const useOrders = () => {
     const targetId = String(orderId);
 
     setPendingOrders((currentOrders) =>
+      currentOrders.filter((order) => String(order.id) !== targetId),
+    );
+  }, []);
+
+  // Remove an order from the ready-to-serve queue.
+  const removeReadyOrder = useCallback((orderId: string | number) => {
+    const targetId = String(orderId);
+
+    setReadyOrders((currentOrders) =>
       currentOrders.filter((order) => String(order.id) !== targetId),
     );
   }, []);
@@ -172,7 +213,33 @@ const useOrders = () => {
   function sendToKitchen() {}
   function markPreparing() {}
   function markReady() {}
-  function markServed() {}
+
+  // Mark a ready order as served.
+  const markServed = useCallback(
+    async (orderId: string): Promise<boolean> => {
+      setProcessingOrderId(orderId);
+      setOrderActionError(null);
+
+      try {
+        await markServedRequest(orderId);
+
+        // Remove the successfully served order from this waiter's queue.
+        removeReadyOrder(orderId);
+
+        return true;
+      } catch (error: unknown) {
+        setOrderActionError(
+          getApiErrorMessage(error, "Unable to mark this order as served."),
+        );
+
+        return false;
+      } finally {
+        setProcessingOrderId(null);
+      }
+    },
+    [removeReadyOrder],
+  );
+
   function completeOrder() {}
 
   return {
@@ -192,6 +259,13 @@ const useOrders = () => {
     isLoadingPendingOrders,
     pendingOrdersError,
     refreshPendingOrders,
+    // Ready orders and fetch controls.
+    readyOrders,
+    readyWaiterOrders,
+    isLoadingReadyOrders,
+    readyOrdersError,
+    refreshReadyOrders,
+    removeReadyOrder,
 
     // Real-time state operations.
     upsertPendingOrder,

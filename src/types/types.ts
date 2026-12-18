@@ -273,6 +273,7 @@ export interface MenuItemListFilters {
   order?: "asc" | "desc";
   status?: 1 | 2 | 3;
   per_page?: number;
+  page?: number;
 }
 
 export interface CustomerMenuItemFilters {

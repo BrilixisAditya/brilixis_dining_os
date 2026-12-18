@@ -14,6 +14,7 @@ const STAFF_ORDER_EVENTS = [
   ".order.approved",
   ".order.preparing",
   ".order.ready",
+  ".order.served",
 ] as const;
 
 export type StaffOrderEventName = (typeof STAFF_ORDER_EVENTS)[number];
