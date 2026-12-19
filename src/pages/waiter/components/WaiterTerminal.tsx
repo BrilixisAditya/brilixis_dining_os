@@ -17,6 +17,12 @@ import OrderItemEditorModal, {
 import AddOrderItemRegistry from "./AddOrderItemRegistry";
 import type { RestaurantMenuItem } from "../../../types/types";
 
+import {
+  DiningSessionService,
+  type DiningSession,
+  type DiningSessionBill,
+} from "@/src/services/dining_session.service";
+
 /*
 |--------------------------------------------------------------------------
 | Shared types
@@ -34,6 +40,22 @@ type WaiterOrder = UseOrdersReturn["waiterOrders"][number];
 type WaiterOrderItem = WaiterOrder["items"][number];
 
 type ReadyWaiterOrder = UseOrdersReturn["readyWaiterOrders"][number];
+
+function getOrderProgressLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case "approved":
+      return "SENT TO KITCHEN";
+
+    case "preparing":
+      return "PREPARING / COOKING";
+
+    case "ready":
+      return "READY TO SERVE";
+
+    default:
+      return status.replace(/_/g, " ").toUpperCase();
+  }
+}
 
 /*
 |--------------------------------------------------------------------------
@@ -249,16 +271,16 @@ const ReadyOrdersPanel: React.FC<ReadyOrdersPanelProps> = ({
       <div className="mb-4">
         <div className="flex justify-between items-center">
           <h3 className="text-sm font-display font-black text-[#2D2D2D]">
-            Ready to Serve
+            Order Progress
           </h3>
 
           <span className="text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full">
-            {readyOrders.length} READY
+            {readyOrders.length} ACTIVE
           </span>
         </div>
 
         <p className="text-[10px] text-[#6B7280] mt-1 font-mono">
-          ORDERS COMPLETED BY KITCHEN • WAITING FOR SERVICE
+          TRACKING ORDERS SENT TO KITCHEN • PREPARING • READY TO SERVE
         </p>
       </div>
 
@@ -308,7 +330,16 @@ const ReadyOrdersPanel: React.FC<ReadyOrdersPanelProps> = ({
             const isSelected =
               selectedOrderId !== null &&
               String(order.id) === String(selectedOrderId);
-            console.error(order.id, selectedOrderId, isSelected);
+
+            const progressLabel = getOrderProgressLabel(order.status);
+            const currentStatus = order.status.toLowerCase();
+
+            const statusStyle =
+              currentStatus === "ready"
+                ? "bg-emerald-50 text-emerald-700"
+                : currentStatus === "preparing"
+                  ? "bg-amber-50 text-amber-700"
+                  : "bg-sky-50 text-sky-700";
 
             const tableLabel =
               order.tableName || order.tableCode || "Counter Order";
@@ -329,7 +360,11 @@ const ReadyOrdersPanel: React.FC<ReadyOrdersPanelProps> = ({
                   {tableLabel}
                 </span>
 
-                <span className="w-2 h-2 rounded-full mt-2 bg-emerald-500 animate-pulse" />
+                <span
+                  className={`text-[8px] font-bold mt-2 px-2 py-1 rounded-md ${statusStyle}`}
+                >
+                  {progressLabel}
+                </span>
 
                 <span className="text-[8px] text-[#6B7280] mt-1 font-mono">
                   #{order.id.slice(-5)}
@@ -854,6 +889,12 @@ const ReadyOrderDetailsPanel: React.FC<ReadyOrderDetailsPanelProps> = ({
 }) => {
   const tableLabel = order?.tableName || order?.tableCode || "Counter Order";
 
+  const currentStatus = order?.status.toLowerCase();
+  const progressLabel = order
+    ? getOrderProgressLabel(order.status)
+    : "NO ACTIVE ORDER";
+  const canMarkServed = currentStatus === "ready";
+
   return (
     <div
       className="lg:col-span-7 card-surface p-6 flex flex-col justify-between min-h-[460px]"
@@ -864,11 +905,11 @@ const ReadyOrderDetailsPanel: React.FC<ReadyOrderDetailsPanelProps> = ({
         <div className="flex justify-between items-center gap-4 pb-4 border-b border-[#ECE7E1] mb-4">
           <div>
             <h3 className="text-base font-display font-black text-[#2D2D2D]">
-              Ready Order — {tableLabel}
+              Order Details — {tableLabel}
             </h3>
 
             <span className="text-[10px] uppercase font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md inline-block mt-1">
-              Status: READY
+              Status: {progressLabel}
             </span>
           </div>
 
@@ -895,11 +936,11 @@ const ReadyOrderDetailsPanel: React.FC<ReadyOrderDetailsPanelProps> = ({
             <span className="text-4xl mb-4">🍽️</span>
 
             <h4 className="text-sm font-display font-bold text-[#2D2D2D]">
-              No Ready Order Selected
+              No Active Order Selected
             </h4>
 
             <p className="text-xs text-[#6B7280] max-w-xs mt-1.5">
-              Select an order from the Ready to Serve queue.
+              Select an order from the Order Progress Panel.
             </p>
           </div>
         ) : (
@@ -993,26 +1034,462 @@ const ReadyOrderDetailsPanel: React.FC<ReadyOrderDetailsPanelProps> = ({
                 ₹{order.total.toFixed(2)}
               </span>
             </div>
+            {canMarkServed ? (
+              <button
+                type="button"
+                disabled={processingOrderId !== null}
+                onClick={() => void markServed(order.id)}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-[10px] uppercase font-display font-bold tracking-wider transition-all shadow-md shadow-emerald-600/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                id="mark-order-served-btn"
+              >
+                <CheckCircle size={13} className="inline mr-1.5" />
 
-            <button
-              type="button"
-              disabled={processingOrderId !== null}
-              onClick={() => void markServed(order.id)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-[10px] uppercase font-display font-bold tracking-wider transition-all shadow-md shadow-emerald-600/10 disabled:opacity-50 disabled:cursor-not-allowed"
-              id="mark-order-served-btn"
-            >
-              <CheckCircle size={13} className="inline mr-1.5" />
-
-              {processingOrderId === order.id
-                ? "Processing..."
-                : "Mark as Served"}
-            </button>
+                {processingOrderId === order.id
+                  ? "Processing..."
+                  : "Mark as Served"}
+              </button>
+            ) : (
+              <span className="text-xs text-[#6B7280]">
+                {currentStatus === "approved"
+                  ? "Order has been sent to the kitchen."
+                  : "Kitchen is preparing this order."}
+              </span>
+            )}
           </div>
         </div>
       )}
     </div>
   );
 };
+
+// temp
+
+/*
+|--------------------------------------------------------------------------
+| Dining Sessions & Bills Panel
+|--------------------------------------------------------------------------
+*/
+
+interface DiningSessionsBillsPanelProps {
+  restaurantId: string | undefined;
+}
+
+const DiningSessionsBillsPanel: React.FC<DiningSessionsBillsPanelProps> = ({
+  restaurantId,
+}) => {
+  const [sessions, setSessions] = useState<DiningSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(
+    null,
+  );
+  const [bill, setBill] = useState<DiningSessionBill | null>(null);
+
+  const [isLoadingSessions, setIsLoadingSessions] = useState(false);
+  const [isLoadingBill, setIsLoadingBill] = useState(false);
+  const [isSettling, setIsSettling] = useState(false);
+
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [billError, setBillError] = useState<string | null>(null);
+  const [settlementError, setSettlementError] = useState<string | null>(null);
+  const [settlementMessage, setSettlementMessage] = useState<string | null>(
+    null,
+  );
+
+  const loadSessions = async () => {
+    setIsLoadingSessions(true);
+    setSessionsError(null);
+
+    try {
+      const response = await DiningSessionService.getSessions({
+        status: 1,
+        perPage: 100,
+      });
+
+      setSessions(response.sessions);
+
+      /*
+       * Keep the selected session only if it is still open.
+       */
+      if (
+        selectedSessionId !== null &&
+        !response.sessions.some((session) => session.id === selectedSessionId)
+      ) {
+        setSelectedSessionId(null);
+        setBill(null);
+      }
+    } catch (error: unknown) {
+      setSessionsError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load dining sessions.",
+      );
+    } finally {
+      setIsLoadingSessions(false);
+    }
+  };
+
+  const loadBill = async (sessionId: number) => {
+    setIsLoadingBill(true);
+    setBillError(null);
+    setSettlementError(null);
+    setSettlementMessage(null);
+
+    try {
+      const response = await DiningSessionService.getBill(sessionId);
+      setBill(response);
+    } catch (error: unknown) {
+      setBill(null);
+
+      setBillError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load the dining session bill.",
+      );
+    } finally {
+      setIsLoadingBill(false);
+    }
+  };
+
+  const handleSelectSession = (sessionId: number) => {
+    setSelectedSessionId(sessionId);
+    void loadBill(sessionId);
+  };
+
+  const handleCashReceived = async () => {
+    if (!selectedSessionId || !bill?.canSettle || isSettling) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Confirm that cash of ₹${Number(bill.totalAmount).toFixed(2)} has been received for ${bill.table.tableName}?`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsSettling(true);
+    setSettlementError(null);
+    setSettlementMessage(null);
+
+    try {
+      /*
+       * The backend recalculates the amount and validates the session.
+       * The frontend total is only used for confirmation/display.
+       */
+      const result = await DiningSessionService.settleCash(selectedSessionId);
+
+      setSettlementMessage(
+        result.alreadyPaid
+          ? "Cash settlement was already recorded for this session."
+          : "Cash received. Dining session settled successfully.",
+      );
+
+      setSelectedSessionId(null);
+      setBill(null);
+
+      await loadSessions();
+    } catch (error: unknown) {
+      setSettlementError(
+        error instanceof Error
+          ? error.message
+          : "Unable to settle the dining session.",
+      );
+    } finally {
+      setIsSettling(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!restaurantId) {
+      return;
+    }
+
+    void loadSessions();
+  }, [restaurantId]);
+
+  return (
+    <div className="card-surface p-6" id="dining-sessions-bills-panel">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-5">
+        <div>
+          <h3 className="text-sm font-display font-black text-[#2D2D2D]">
+            Dining Sessions & Bills
+          </h3>
+
+          <p className="text-[10px] text-[#6B7280] mt-1 font-mono">
+            OPEN TABLE SESSIONS • COMBINED BILL • CASH SETTLEMENT
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadSessions()}
+          disabled={isLoadingSessions}
+          className="btn-outline px-4 py-2 text-[10px] uppercase font-bold disabled:opacity-50"
+        >
+          {isLoadingSessions ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
+
+      {settlementMessage && (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-700">
+          {settlementMessage}
+        </div>
+      )}
+
+      {settlementError && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700"
+        >
+          {settlementError}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Open sessions */}
+        <div className="lg:col-span-4">
+          <div className="mb-3">
+            <span className="text-[9px] uppercase font-mono font-bold text-[#6B7280]">
+              Open Sessions
+            </span>
+
+            <span className="ml-2 text-[9px] font-mono font-bold bg-[#FFFDF8] border border-[#ECE7E1] px-2 py-1 rounded-full text-[#6B7280]">
+              {sessions.length}
+            </span>
+          </div>
+
+          {isLoadingSessions ? (
+            <div className="text-center py-10 text-xs text-[#6B7280]">
+              Loading dining sessions...
+            </div>
+          ) : sessionsError ? (
+            <div className="text-center py-10">
+              <p className="text-xs text-rose-600 mb-3">{sessionsError}</p>
+
+              <button
+                type="button"
+                onClick={() => void loadSessions()}
+                className="btn-outline px-4 py-2 text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          ) : sessions.length === 0 ? (
+            <div className="text-center py-10 bg-[#FFFDF8] rounded-2xl border border-dashed border-[#ECE7E1]">
+              <span className="text-2xl">🪑</span>
+
+              <p className="text-xs text-[#6B7280] mt-2">
+                No open dining sessions.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1 no-scrollbar">
+              {sessions.map((session) => {
+                const isSelected = session.id === selectedSessionId;
+
+                return (
+                  <button
+                    key={session.id}
+                    type="button"
+                    onClick={() => handleSelectSession(session.id)}
+                    className={`w-full text-left p-4 rounded-2xl border transition-all ${
+                      isSelected
+                        ? "ring-2 ring-[#E76F51] border-transparent bg-white"
+                        : "border-[#ECE7E1] bg-[#FFFDF8] hover:border-[#E76F51]"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center gap-3">
+                      <div>
+                        <p className="text-sm font-display font-black text-[#2D2D2D]">
+                          {session.tableName}
+                        </p>
+
+                        <p className="text-[9px] font-mono text-[#9CA3AF] mt-1">
+                          {session.tableCode} • Session #{session.id}
+                        </p>
+                      </div>
+
+                      <span className="text-[9px] uppercase font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-full">
+                        OPEN
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Bill */}
+        <div className="lg:col-span-8">
+          {!selectedSessionId ? (
+            <div className="h-full min-h-[300px] flex items-center justify-center text-center bg-[#FFFDF8] rounded-2xl border border-dashed border-[#ECE7E1]">
+              <div>
+                <span className="text-3xl">🧾</span>
+
+                <h4 className="text-sm font-display font-bold text-[#2D2D2D] mt-3">
+                  Select a dining session
+                </h4>
+
+                <p className="text-xs text-[#6B7280] mt-1.5">
+                  Select an open table to view its combined bill.
+                </p>
+              </div>
+            </div>
+          ) : isLoadingBill ? (
+            <div className="min-h-[300px] flex items-center justify-center text-xs text-[#6B7280]">
+              Loading bill...
+            </div>
+          ) : billError ? (
+            <div className="min-h-[300px] flex flex-col items-center justify-center text-center">
+              <p className="text-xs text-rose-600 mb-3">{billError}</p>
+
+              <button
+                type="button"
+                onClick={() => void loadBill(selectedSessionId)}
+                className="btn-outline px-4 py-2 text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          ) : bill ? (
+            <div>
+              {/* Bill header */}
+              <div className="flex justify-between items-start gap-4 pb-4 border-b border-[#ECE7E1]">
+                <div>
+                  <h4 className="text-base font-display font-black text-[#2D2D2D]">
+                    Combined Bill — {bill.table.tableName}
+                  </h4>
+
+                  <p className="text-[9px] font-mono text-[#9CA3AF] mt-1">
+                    Session #{bill.sessionId}
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <span className="text-[9px] uppercase font-mono text-[#6B7280] block">
+                    Total
+                  </span>
+
+                  <span className="text-lg font-mono font-black text-[#E76F51]">
+                    ₹{Number(bill.totalAmount).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Orders */}
+              <div className="mt-4 space-y-3 max-h-[360px] overflow-y-auto pr-1 no-scrollbar">
+                {bill.orders.map((order) => (
+                  <div
+                    key={order.id}
+                    className={`rounded-2xl border p-4 ${
+                      order.status === "cancelled"
+                        ? "border-rose-200 bg-rose-50/50"
+                        : "border-[#ECE7E1] bg-[#FFFDF8]"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center gap-3 mb-3">
+                      <div>
+                        <span className="text-[10px] font-mono font-bold text-[#2D2D2D]">
+                          Order #{order.id}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[8px] uppercase font-bold px-2 py-1 rounded-full ${
+                            order.status === "cancelled"
+                              ? "bg-rose-100 text-rose-700"
+                              : order.status === "served"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-neutral-100 text-neutral-700"
+                          }`}
+                        >
+                          {order.status.replace(/_/g, " ")}
+                        </span>
+
+                        <span className="text-[10px] font-mono font-bold">
+                          ₹{Number(order.totalAmount).toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {order.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex justify-between items-start gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#2D2D2D]">
+                              {item.itemName} × {item.quantity}
+                            </p>
+
+                            {item.modifiers.length > 0 && (
+                              <p className="text-[9px] text-[#6B7280] mt-1">
+                                {item.modifiers
+                                  .map((modifier) => modifier.name)
+                                  .join(", ")}
+                              </p>
+                            )}
+                          </div>
+
+                          <span className="font-mono text-[#6B7280]">
+                            ₹{Number(item.subtotalAmount).toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {order.status === "cancelled" && (
+                      <p className="text-[9px] text-rose-600 mt-3 font-mono">
+                        CANCELLED • excluded from final bill
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Settlement */}
+              <div className="mt-5 pt-4 border-t border-[#ECE7E1]">
+                {!bill.canSettle ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                    All orders must be served or cancelled before cash can be
+                    received.
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+                    <div>
+                      <p className="text-[9px] uppercase font-mono text-[#6B7280]">
+                        Settlement
+                      </p>
+
+                      <p className="text-xs font-semibold text-[#2D2D2D]">
+                        Cash payment
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleCashReceived()}
+                      disabled={isSettling}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl text-[10px] uppercase font-display font-bold tracking-wider transition-all shadow-md shadow-emerald-600/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isSettling ? "Processing..." : "Cash Received"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// temp end
 
 /*
 |--------------------------------------------------------------------------
@@ -1164,7 +1641,7 @@ export const WaiterTerminal: React.FC = () => {
             if (orderId !== undefined && orderId !== null) {
               removePendingOrder(orderId);
             }
-
+            void refreshReadyOrders();
             break;
           }
 
@@ -1186,7 +1663,7 @@ export const WaiterTerminal: React.FC = () => {
           }
 
           case ".order.preparing": {
-            // No waiter queue action is needed.
+            void refreshReadyOrders();
             break;
           }
         }
@@ -1310,6 +1787,7 @@ export const WaiterTerminal: React.FC = () => {
           />
         )}
       </div>
+      <DiningSessionsBillsPanel restaurantId={restaurantId} />
     </div>
   );
 };

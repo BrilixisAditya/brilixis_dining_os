@@ -11,15 +11,28 @@ interface CustomerOrderBroadcast {
   dining_session_id: number | string;
 }
 
+export interface CustomerSessionSettledBroadcast {
+  restaurant_id: number | string;
+  dining_session_id: number | string;
+  completed_order_ids: number[];
+  order_status: number;
+  order_status_name: string;
+  payment_status: "paid";
+  payment_method: "cash";
+  amount: string;
+  paid_at: string;
+  session_status: number;
+  message: string;
+}
+
 /**
- * Subscribe to order events for one authenticated dining session.
- *
- * The WebSocket event only tells us that something changed.
- * The REST API remains the source of truth for order details.
+ * Subscribe to order and settlement events for one
+ * authenticated dining session.
  */
 export function subscribeToCustomerDiningSession(
   credentials: CustomerRealtimeCredentials,
   onOrderChanged: () => void,
+  onSessionSettled?: (event: CustomerSessionSettledBroadcast) => void,
 ): () => void {
   const echo = getCustomerEcho(credentials.accessToken);
 
@@ -28,41 +41,51 @@ export function subscribeToCustomerDiningSession(
   let isActive = true;
 
   /**
-   * Validate the event's restaurant and dining-session identity.
+   * Validate restaurant and dining-session identity.
+   */
+  const matchesCurrentSession = (event: CustomerOrderBroadcast): boolean => {
+    return (
+      Number(event.restaurant_id) === Number(credentials.restaurantId) &&
+      Number(event.dining_session_id) === Number(credentials.diningSessionId)
+    );
+  };
+
+  /**
+   * Handle normal order updates.
    */
   const handleOrderChanged = (event: CustomerOrderBroadcast) => {
-    if (!isActive) return;
-
-    if (
-      Number(event.restaurant_id) !== Number(credentials.restaurantId) ||
-      Number(event.dining_session_id) !== Number(credentials.diningSessionId)
-    ) {
+    if (!isActive || !matchesCurrentSession(event)) {
       return;
     }
 
-    // Fetch the latest authoritative order through Laravel REST API.
     onOrderChanged();
   };
 
   /**
-   * Subscribe to the customer's private dining-session channel.
+   * Handle completed cash settlement.
    */
+  const handleSessionSettled = (event: CustomerSessionSettledBroadcast) => {
+    if (!isActive || !matchesCurrentSession(event)) {
+      return;
+    }
+
+    onSessionSettled?.(event);
+  };
+
   const channel = echo.private(channelName);
 
-  // Laravel OrderCreated::broadcastAs()
   channel.listen(".order.created", handleOrderChanged);
 
-  // Laravel GroupOrderUpdated::broadcastAs()
   channel.listen(".group-order.updated", handleOrderChanged);
 
-  /**
-   * Return cleanup function for React useEffect.
-   */
+  channel.listen(".dining-session.settled", handleSessionSettled);
+
   return () => {
     isActive = false;
 
     channel.stopListening(".order.created");
     channel.stopListening(".group-order.updated");
+    channel.stopListening(".dining-session.settled");
 
     echo.leave(channelName);
   };

@@ -36,17 +36,20 @@ export default function CustomerPage(): React.ReactElement {
     participantState,
     groupOrderError,
     refreshCurrentGroupOrder,
+    sessionSettlement,
     isCredentialValidationBlocked,
   } = useCustomerMenu();
 
-  const canEditCart = !credentials
-    ? true
-    : participantState?.can_start_next_round === true
+  const canEditCart =
+    !sessionSettlement &&
+    (!credentials
       ? true
-      : currentGroupOrder
-        ? participantState?.can_contribute === true &&
-          participantState.has_submitted === false
-        : !session?.hasGroupOrder && credentials.role === "host";
+      : participantState?.can_start_next_round === true
+        ? true
+        : currentGroupOrder
+          ? participantState?.can_contribute === true &&
+            participantState.has_submitted === false
+          : !session?.hasGroupOrder && credentials.role === "host");
 
   const {
     cart,
@@ -337,6 +340,7 @@ export default function CustomerPage(): React.ReactElement {
         groupOrderError={groupOrderError}
         refreshCurrentGroupOrder={refreshCurrentGroupOrder}
         canEditCart={canEditCart}
+        sessionSettlement={sessionSettlement}
       />
 
       <JoinExistingSessionModal

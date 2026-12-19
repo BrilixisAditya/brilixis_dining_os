@@ -40,6 +40,8 @@ import type {
   GroupOrderParticipantState,
 } from "@/src/features/cart/services/cart.service";
 
+import type { CustomerSessionSettledBroadcast } from "@/src/services/websocket/customer-realtime.service";
+
 interface CartDrawerProps {
   isCartOpen: boolean;
   setIsCartOpen: (val: boolean) => void;
@@ -58,6 +60,7 @@ interface CartDrawerProps {
   groupOrderError: string | null;
   refreshCurrentGroupOrder: () => Promise<void>;
   canEditCart: boolean;
+  sessionSettlement?: CustomerSessionSettledBroadcast | null;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -77,6 +80,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   groupOrderError,
   refreshCurrentGroupOrder,
   canEditCart,
+  sessionSettlement,
 }) => {
   const { orders: allOrders, createOrder: submitDraftOrder } = useOrders();
   const { restaurantGstProfile } = useRestaurant();
@@ -114,6 +118,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [isSubmittingGroupOrder, setIsSubmittingGroupOrder] = useState(false);
 
   const [submissionError, setSubmissionError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!sessionSettlement) return;
+
+    setDrawerView("group_order");
+    setCheckoutStep("cart_view");
+    setIsCartOpen(true);
+  }, [sessionSettlement, setIsCartOpen]);
 
   // Lock body scroll on mobile when cart drawer is open
   React.useEffect(() => {
@@ -741,6 +753,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   const handlePlaceOrder = () => {
+    if (sessionSettlement) {
+      setSubmissionError(
+        "Payment has already been received. This dining session is now closed.",
+      );
+      return;
+    }
+
     if (cart.length === 0 || isSubmittingGroupOrder) return;
 
     setSubmissionError(null);
@@ -885,6 +904,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   const canPlaceOrder =
+    !sessionSettlement &&
     cart.length > 0 &&
     (credentials
       ? participantState?.can_contribute === true ||
@@ -978,6 +998,34 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               }
               onClose={() => setIsCartOpen(false)}
             />
+
+            {/* payment settled UI */}
+            {sessionSettlement && (
+              <div className="mx-4 mt-3 p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <div className="flex items-center gap-2">
+                  <CheckCircle size={18} className="text-emerald-700" />
+
+                  <h3 className="text-sm font-bold text-emerald-900">
+                    Payment Received
+                  </h3>
+                </div>
+
+                <p className="text-xs text-emerald-800 mt-2">
+                  ₹{Number(sessionSettlement.amount).toFixed(2)} received
+                  successfully in cash.
+                </p>
+
+                <p className="text-[11px] text-emerald-800 mt-1 leading-relaxed">
+                  {sessionSettlement.message}
+                </p>
+
+                <p className="text-[9px] text-emerald-700 mt-2 font-mono">
+                  Paid at:{" "}
+                  {new Date(sessionSettlement.paid_at).toLocaleString("en-IN")}
+                </p>
+              </div>
+            )}
+            {/* payment settled UI end */}
 
             {currentGroupOrder && checkoutStep === "cart_view" && (
               <div className="grid grid-cols-2 gap-2 p-3 bg-white border-b border-[#ECE7E1]">

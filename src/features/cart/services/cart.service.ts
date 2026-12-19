@@ -197,12 +197,25 @@ export async function createGroupOrder(
     operation: "create-group-order" as const,
   };
 
+  // Collect customer instructions from cart items.
+  // Remove duplicates because the same instruction may be
+  // repeated across multiple dishes.
+  const itemNotes = [
+    ...new Set(
+      cartItems.map((item) => item.customInstructions.trim()).filter(Boolean),
+    ),
+  ];
+
+  const notes = [
+    ...new Set([options.notes?.trim() ?? "", ...itemNotes].filter(Boolean)),
+  ].join("\n");
+
   const idempotencyKey = getOrCreateCartIdempotencyKey(scope);
 
   const payload: CreateGroupOrderPayload = {
     items: mapCartItemsToPayload(cartItems),
 
-    ...(options.notes ? { notes: options.notes } : {}),
+    ...(notes ? { notes } : {}),
 
     ...(options.hostReservationToken
       ? { host_reservation_token: options.hostReservationToken }

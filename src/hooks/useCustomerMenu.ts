@@ -29,7 +29,10 @@ import { getCustomerMenuItems } from "../services/customer/menu.service";
 
 import { getTableQrToken } from "../utils/customerQr";
 
-import { subscribeToCustomerDiningSession } from "../services/websocket/customer-realtime.service";
+import {
+  subscribeToCustomerDiningSession,
+  type CustomerSessionSettledBroadcast,
+} from "../services/websocket/customer-realtime.service";
 
 import { subscribeToMenuViewerDiningSession } from "../services/websocket/menu-viewer-realtime.service";
 
@@ -54,6 +57,8 @@ interface CustomerMenuState {
   isJoining: boolean;
   joinError: string | null;
   groupOrderError: string | null;
+
+  sessionSettlement: CustomerSessionSettledBroadcast | null;
 
   reload: () => Promise<void>;
   rejoinCurrentSession: () => Promise<void>;
@@ -140,6 +145,9 @@ export function useCustomerMenu(): CustomerMenuState {
 
   const [groupOrderError, setGroupOrderError] = useState<string | null>(null);
 
+  const [sessionSettlement, setSessionSettlement] =
+    useState<CustomerSessionSettledBroadcast | null>(null);
+
   const [isCredentialValidationBlocked, setIsCredentialValidationBlocked] =
     useState(false);
 
@@ -212,12 +220,51 @@ export function useCustomerMenu(): CustomerMenuState {
     let unsubscribe: (() => void) | undefined;
 
     try {
-      unsubscribe = subscribeToCustomerDiningSession(credentials, () => {
-        if (!isActive) return;
+      unsubscribe = subscribeToCustomerDiningSession(
+        credentials,
+        () => {
+          if (!isActive) return;
 
-        // REST remains the source of truth.
-        void refreshCurrentGroupOrder();
-      });
+          void refreshCurrentGroupOrder();
+        },
+        (event) => {
+          if (!isActive) return;
+
+          // Store the final payment confirmation.
+          setSessionSettlement(event);
+
+          // Update the current QR order only if it was included
+          // in the backend's completed order IDs.
+          setCurrentGroupOrder((currentOrder) => {
+            if (
+              !currentOrder ||
+              !event.completed_order_ids.some(
+                (id) => Number(id) === Number(currentOrder.id),
+              )
+            ) {
+              return currentOrder;
+            }
+
+            return {
+              ...currentOrder,
+              status: "completed",
+            };
+          });
+
+          // Prevent further ordering in the settled session.
+          setParticipantState((currentParticipant) =>
+            currentParticipant
+              ? {
+                  ...currentParticipant,
+                  can_contribute: false,
+                  can_start_next_round: false,
+                }
+              : currentParticipant,
+          );
+
+          setGroupOrderError(null);
+        },
+      );
     } catch (subscriptionError) {
       setGroupOrderError(
         getApiErrorMessage(
@@ -423,6 +470,7 @@ export function useCustomerMenu(): CustomerMenuState {
 
     setCurrentGroupOrder(null);
     setParticipantState(null);
+    setSessionSettlement(null);
 
     /*
      * Step 1: Read the QR token from the current URL.
@@ -795,5 +843,6 @@ export function useCustomerMenu(): CustomerMenuState {
 
     refreshCurrentGroupOrder,
     isCredentialValidationBlocked,
+    sessionSettlement,
   };
 }
