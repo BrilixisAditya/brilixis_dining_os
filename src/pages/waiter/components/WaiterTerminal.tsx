@@ -196,7 +196,7 @@ const PendingOrdersPanel: React.FC<PendingOrdersPanelProps> = ({
                 key={order.id}
                 onClick={() => onSelectOrder(order.id)}
                 className={`min-h-24 rounded-2xl flex flex-col justify-center items-center relative transition-all duration-300 shadow-brilixis-sm cursor-pointer border ${
-                  isSelected
+                  !isSelected
                     ? "ring-2 ring-[#E76F51] border-transparent bg-white"
                     : "border-amber-300 bg-amber-50/20"
                 }`}

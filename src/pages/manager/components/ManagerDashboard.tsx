@@ -30,6 +30,8 @@ import {
   LockKeyhole,
   Hash,
   Settings2,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -62,6 +64,7 @@ import ModifierManagement from "./modifiers/ModifierManagement";
 import MenuFormModal, { MenuFormState } from "./menu/MenuFormModal";
 import StaffManagement from "./staff/StaffManagement";
 import DiningSessionsTab from "./dining-sessions/DiningSessionsTab";
+import { QRCodeSVG } from "qrcode.react";
 
 const INDIAN_STATES = [
   { name: "Jammu and Kashmir", code: "01" },
@@ -186,6 +189,8 @@ export const ManagerDashboard: React.FC = () => {
   // Selected table helper for detail overlay on Floor view
   const [selectedTableNum, setSelectedTableNum] = useState<number | null>(null);
 
+  const [clearingTableId, setClearingTableId] = useState<string | null>(null); // to force clear table status to available
+
   // Bonus action notifications
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -194,6 +199,15 @@ export const ManagerDashboard: React.FC = () => {
     setTimeout(() => {
       setToastMessage(null);
     }, 3000);
+  };
+
+  const handleCopyTableQrToken = async (qrToken: string) => {
+    try {
+      await navigator.clipboard.writeText(qrToken);
+      triggerToast("Table QR token copied successfully.");
+    } catch {
+      triggerToast("Unable to copy QR token. Please copy it manually.");
+    }
   };
 
   const handleOpenAddMenuModal = () => {
@@ -895,11 +909,35 @@ export const ManagerDashboard: React.FC = () => {
       // Calculate table status
       let derivedStatus:
         | "Available"
+        | "Reserved"
+        | "Occupied"
         | "Ordering"
         | "Preparing"
         | "Dining"
         | "Billing"
         | "Disabled" = "Available";
+
+      if (tbl.status === "disabled") {
+        derivedStatus = "Disabled";
+      } else if (activeUnpaidOrd) {
+        if (["draft_submitted", "on_review"].includes(activeUnpaidOrd.status)) {
+          derivedStatus = "Ordering";
+        } else if (
+          ["sent_to_kitchen", "preparing", "ready"].includes(
+            activeUnpaidOrd.status,
+          )
+        ) {
+          derivedStatus = "Preparing";
+        } else if (activeUnpaidOrd.status === "served") {
+          derivedStatus = "Dining";
+        } else if (activeUnpaidOrd.status === "bill_requested") {
+          derivedStatus = "Billing";
+        }
+      } else if (tbl.status === "reserved") {
+        derivedStatus = "Reserved";
+      } else if (tbl.status === "occupied") {
+        derivedStatus = "Occupied";
+      }
 
       if (tbl.status === "disabled") {
         derivedStatus = "Disabled";
@@ -958,21 +996,42 @@ export const ManagerDashboard: React.FC = () => {
   }, [restaurantTables, allOrders, allWaiterRequests]);
 
   // Handle Tables status releases
-  const handleClearTable = (tableName: string) => {
-    // Clear/resolve active waiter requests for this table.
-    // Backend waiter request tableNumber currently contains
-    // the restaurant table_name, for example "T1".
-    const tableRequests = allWaiterRequests.filter(
-      (req) => req.tableNumber === tableName,
+  const handleClearTable = async (table: RestaurantTable) => {
+    const confirmed = window.confirm(
+      `Release ${table.name}? Make sure the guests have physically left and the dining session is already CLOSED. This will mark the table AVAILABLE and resolve outstanding waiter requests. It will NOT close a session or cancel orders.`,
     );
 
-    tableRequests.forEach((req) =>
-      resolveWaiterCall(req.id, setAllWaiterRequest),
-    );
+    if (!confirmed) return;
 
-    triggerToast(
-      `Cleared: ${tableName} has been marked available and readied for next seating.`,
-    );
+    try {
+      setClearingTableId(table.id);
+
+      // Persist the table's physical availability in Laravel.
+      await editTable(table.id, {
+        status: "available",
+      });
+
+      // Resolve outstanding waiter requests for this table.
+      const tableRequests = allWaiterRequests.filter(
+        (req) => req.tableNumber === table.name && req.status !== "resolved",
+      );
+
+      for (const req of tableRequests) {
+        await resolveWaiterCall(req.id, setAllWaiterRequest);
+      }
+
+      triggerToast(`${table.name} has been released and marked available.`);
+    } catch (error) {
+      console.error("Force clear table failed:", error);
+
+      triggerToast(
+        error instanceof Error
+          ? error.message
+          : "Unable to release this table.",
+      );
+    } finally {
+      setClearingTableId(null);
+    }
   };
 
   return (
@@ -1443,6 +1502,19 @@ export const ManagerDashboard: React.FC = () => {
 
                 <div className="flex items-center gap-2">
                   <button
+                    type="button"
+                    onClick={() => void refreshTables()}
+                    disabled={isTablesLoading}
+                    title="Refresh table data"
+                    className="bg-neutral-100 hover:bg-neutral-200 disabled:opacity-50 text-neutral-700 px-3.5 py-1.5 rounded-xl text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      size={13}
+                      className={isTablesLoading ? "animate-spin" : ""}
+                    />
+                    Refresh
+                  </button>
+                  <button
                     onClick={handleOpenAddTableModal}
                     className="bg-[#E76F51] hover:bg-[#d95d3f] text-white px-3.5 py-1.5 rounded-xl text-xs font-display font-bold flex items-center gap-1.5 cursor-pointer shadow-brilixis-sm transition-all whitespace-nowrap"
                   >
@@ -1564,20 +1636,32 @@ export const ManagerDashboard: React.FC = () => {
                         </div>
 
                         {/* Content summary inside table */}
+                        {/* Content summary inside table */}
                         <div className="space-y-1">
-                          {tbl.status !== "Available" &&
-                          tbl.status !== "Disabled" ? (
+                          {tbl.activeOrder ? (
                             <>
                               <div className="text-[10px] text-zinc-900 leading-none truncate font-semibold">
-                                🥘{" "}
-                                {tbl.activeOrder
-                                  ? `${tbl.activeOrder.items.length} items ordered`
-                                  : "Checking bill"}
+                                🥘 {tbl.activeOrder.items.length} items ordered
                               </div>
+
                               <div className="text-[9px] text-neutral-500 font-mono truncate">
-                                Host: {tbl.assignedSteward}
+                                {tbl.activeOrder.waiterName
+                                  ? `Waiter: ${tbl.activeOrder.waiterName}`
+                                  : "Waiter not assigned"}
                               </div>
                             </>
+                          ) : tbl.status === "Billing" ? (
+                            <div className="text-[9px] text-amber-700 italic font-mono uppercase">
+                              Bill requested
+                            </div>
+                          ) : tbl.status === "Occupied" ? (
+                            <div className="text-[9px] text-neutral-500 italic font-mono uppercase">
+                              Occupied · No active order
+                            </div>
+                          ) : tbl.status === "Reserved" ? (
+                            <div className="text-[9px] text-neutral-500 italic font-mono uppercase">
+                              Reserved Table
+                            </div>
                           ) : tbl.status === "Disabled" ? (
                             <div className="text-[9px] text-neutral-500 italic font-mono uppercase">
                               Out of Service / Merged
@@ -1642,6 +1726,11 @@ export const ManagerDashboard: React.FC = () => {
                   const tblDetail = tableDataList.find(
                     (t) => t.tableNumber === selectedTableNum,
                   )!;
+
+                  const qrToken = tblDetail.tableObj.qrToken;
+
+                  const customerPageUrl = `${window.location.origin}/customer?qr_token=${encodeURIComponent(qrToken)}`;
+
                   return (
                     <div className="space-y-6">
                       <div className="flex justify-between items-start pb-4 border-b border-[#FAF9F6]">
@@ -1693,6 +1782,67 @@ export const ManagerDashboard: React.FC = () => {
                         </div> */}
                       </div>
 
+                      {/* Table QR Access */}
+                      <div className="pt-4 border-t border-[#FAF9F6] space-y-3">
+                        <div>
+                          <h4 className="text-xs font-display font-bold uppercase tracking-wider text-[#8C7A6B]">
+                            Customer QR Access
+                          </h4>
+                          <p className="text-[10px] text-neutral-400 mt-1">
+                            Scan this code to open the customer menu for this
+                            table.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-between gap-4 bg-[#FAF9F6] border border-[#E8E5DD] rounded-2xl p-3">
+                          <div className="bg-white border border-neutral-200 rounded-xl p-2 shrink-0">
+                            <QRCodeSVG
+                              value={customerPageUrl}
+                              size={132}
+                              level="H"
+                              includeMargin
+                            />
+                          </div>
+
+                          <a
+                            href={customerPageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 min-h-11 bg-[#C83214] hover:bg-[#A92710] text-white rounded-xl px-3 py-2.5 flex items-center justify-center gap-2 text-xs font-bold transition-colors"
+                          >
+                            <ExternalLink size={14} />
+                            Open Customer Page
+                          </a>
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8C7A6B]">
+                            QR Token
+                          </span>
+
+                          <div className="flex items-stretch gap-2">
+                            <div className="flex-1 min-w-0 bg-[#FAF9F6] border border-[#E8E5DD] rounded-xl px-3 py-2.5 flex items-center">
+                              <code className="text-[10px] text-neutral-700 font-mono break-all">
+                                {qrToken}
+                              </code>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyTableQrToken(qrToken)
+                              }
+                              className="shrink-0 bg-neutral-100 hover:bg-neutral-200 text-neutral-700 rounded-xl px-3 flex items-center justify-center gap-1.5 text-xs font-bold transition-colors"
+                              title="Copy QR token"
+                            >
+                              <Copy size={13} />
+                              Copy
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      {/* end of qr section  */}
+
                       <div className="pt-4 border-t border-[#FAF9F6] space-y-3">
                         <h4 className="text-xs font-display font-bold uppercase tracking-wider text-[#8C7A6B] block">
                           Interactive Actions
@@ -1728,21 +1878,28 @@ export const ManagerDashboard: React.FC = () => {
                         tblDetail.status !== "Disabled" ? (
                           <>
                             <button
+                              type="button"
                               onClick={() =>
-                                handleClearTable(tblDetail.tableName)
+                                void handleClearTable(tblDetail.tableObj)
                               }
-                              className="w-full bg-[#1F2226] text-white hover:bg-[#C83214] py-3 rounded-xl font-display font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer mt-2"
+                              disabled={
+                                clearingTableId === tblDetail.tableObj.id
+                              }
+                              className="w-full bg-[#1F2226] text-white hover:bg-[#C83214] disabled:opacity-50 disabled:cursor-not-allowed py-3 rounded-xl font-display font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer mt-2"
                             >
-                              Force Clear Table Seating
+                              {clearingTableId === tblDetail.tableObj.id
+                                ? "Releasing Table..."
+                                : "Force Clear Table Seating"}
                             </button>
                             <div className="p-3 bg-amber-50 rounded-lg text-[9px] text-amber-700 leading-relaxed border border-amber-100 flex items-start gap-1.5">
                               <AlertTriangle
                                 size={12}
                                 className="flex-none mt-0.5 text-amber-600"
                               />
-                              Force clearing archives table transactions and
-                              resets state directly back to Available for the
-                              next walk-in guest.
+                              Only use after the guests have left and the dining
+                              session is CLOSED. This releases the physical
+                              table; it does not cancel orders or close dining
+                              sessions.
                             </div>
                           </>
                         ) : (

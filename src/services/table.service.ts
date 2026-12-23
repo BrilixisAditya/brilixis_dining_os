@@ -93,6 +93,8 @@ function normalizeTable(table: LaravelRestaurantTable): RestaurantTable {
   return {
     id: String(table.id),
 
+    qrToken: table.qr_token,
+
     number: extractTableNumber(table.table_code),
 
     name: table.table_name,

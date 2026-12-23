@@ -154,6 +154,7 @@ export type RestaurantTableStatus =
 
 export interface RestaurantTable {
   id: string;
+  qrToken: string;
   /**
    * Frontend-only derived table number.
    *
